@@ -3,6 +3,7 @@ package com.suenara.gitlabstats.repository.project;
 import com.suenara.gitlabstats.GitlabApi
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.PaginationHeader
+import com.suenara.gitlabstats.asyncMap
 import com.suenara.gitlabstats.executeFor
 import com.suenara.gitlabstats.model.Project
 import com.suenara.gitlabstats.repository.ExtendedDataSource
@@ -27,7 +28,7 @@ public class ProjectRemoteSource(private val api: GitlabApi) : ExtendedDataSourc
         val projects = mutableListOf<Project>()
         readTo(projects, response)
         val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        for (page in 2..pagesLeft) {
+        (2..pagesLeft).asyncMap { page ->
             api.getProjects(page, perPage).execute().let { response ->
                 readTo(projects, response)
             }
@@ -55,7 +56,7 @@ public class ProjectRemoteSource(private val api: GitlabApi) : ExtendedDataSourc
         val projects = mutableListOf<Project>()
         readTo(projects, response)
         val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        for (page in 2..pagesLeft) {
+        (2..pagesLeft).asyncMap { page ->
             api.findProjects(query, page, perPage).execute().let { response ->
                 readTo(projects, response)
             }

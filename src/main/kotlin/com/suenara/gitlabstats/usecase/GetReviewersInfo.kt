@@ -11,7 +11,7 @@ class GetReviewersInfo(
     private val mergeRequestRepository: MergeRequestRepository,
 ) {
 
-    suspend fun invoke(projectId: Long, vararg userIds: Long): List<ReviewerInfo> {
+    suspend operator fun invoke(projectId: Long, vararg userIds: Long): Collection<ReviewerInfo> {
         val members = userIds.toList().asyncMap { userRepository.getUser(it) }
 
         val priorityQueue = PriorityQueue<ReviewerInfo>(members.size) { a, b ->
@@ -31,8 +31,12 @@ class GetReviewersInfo(
         }
     }
 
-    suspend operator fun invoke(projectId: Long): Collection<ReviewerInfo> {
-        val members = userRepository.getProjectMembers(projectId)
+    suspend operator fun invoke(projectId: Long, onlyMembers: Boolean = true): Collection<ReviewerInfo> {
+        val members = if (onlyMembers) {
+            userRepository.getProjectMembers(projectId)
+        } else {
+            userRepository.getAll()
+        }
 
         val priorityQueue = PriorityQueue<ReviewerInfo>(members.size) { a, b ->
             a.approved.compareTo(b.approved) * -1

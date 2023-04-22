@@ -1,0 +1,70 @@
+package com.suenara.gitlabstats.usecase
+
+import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlin.math.absoluteValue
+
+class WriteReviewersToFile(private val filename: String) {
+
+    private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yy")
+    suspend operator fun invoke(reviewers: Collection<GetReviewersInfo.ReviewerInfo>) {
+        val previousRecord = readBefore()
+        val current = LocalDate.now().format(dateFormatter)
+        val file = File("$current $filename.csv")
+        file.bufferedWriter().use { writer ->
+            writer.appendLine(HEADER)
+            reviewers.forEachIndexed { index, (reviewed, user) ->
+                val previous = previousRecord[user.username]
+                val indexChange = (index + 1 - (previous?.position ?: 0)).let {
+                    when {
+                        it < 0 -> "↑${it.absoluteValue}"
+                        it > 0 -> "↓$it"
+                        else -> "-"
+                    }
+                }
+                val reviewedChange = (reviewed.toInt() - (previous?.reviewed ?: 0)).let {
+                    if (it > 0) "+$it" else "$it"
+                }
+                writer.appendLine("${index + 1},$indexChange,$reviewed,$reviewedChange,${user.username},${user.name}")
+            }
+        }
+    }
+
+    private suspend fun readBefore(): Map<String, Line> {
+        val previous = (1..10L).firstNotNullOfOrNull { days ->
+            val date = LocalDate.now().minusDays(days).format(dateFormatter)
+            file(date).takeIf(File::exists)
+        }
+
+        val result = mutableMapOf<String, Line>()
+        var isHeaderSkipped = false
+        previous?.forEachLine {
+            if (!isHeaderSkipped) {
+                isHeaderSkipped = true
+                return@forEachLine
+            }
+            val splitted = it.split(',')
+            val line = Line(
+                position = splitted[0].toInt(),
+                reviewed = splitted[2].toInt(),
+                username = splitted[4],
+                name = splitted[5],
+            )
+            result[splitted[4]] = line
+        }
+        return result
+    }
+
+    private fun file(date: String) = File("$date $filename.csv")
+    private data class Line(
+        val position: Int,
+        val reviewed: Int,
+        val username: String,
+        val name: String
+    )
+
+    companion object {
+        private const val HEADER = "position,position change,reviewed,reviewed change,username,name"
+    }
+}

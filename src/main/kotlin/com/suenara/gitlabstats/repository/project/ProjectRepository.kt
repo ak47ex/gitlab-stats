@@ -24,7 +24,7 @@ class ProjectRepository(
         }
     }
 
-    suspend fun findByName(name: String): List<Project> {
+    suspend fun find(name: String): List<Project> {
         return remoteDataSource.find(name).onEach { localDataSource.put(it) }.sortedByDescending { name == it.name }
     }
 }

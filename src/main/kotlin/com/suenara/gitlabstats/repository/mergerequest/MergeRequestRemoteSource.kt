@@ -1,6 +1,10 @@
 package com.suenara.gitlabstats.repository.mergerequest
 
-import com.suenara.gitlabstats.*
+import com.suenara.gitlabstats.GitlabApi
+import com.suenara.gitlabstats.JsonFactory
+import com.suenara.gitlabstats.PaginationHeader
+import com.suenara.gitlabstats.asyncMap
+import com.suenara.gitlabstats.executeFor
 import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
 import kotlinx.serialization.json.jsonArray
@@ -33,7 +37,6 @@ class MergeRequestRemoteSource(
 
         fun readTo(destination: MutableList<MergeRequest>, response: GitlabApi.Response) {
             response.body().jsonArray.mapTo(destination) {
-                L.info("Parsing... $it")
                 json.decodeFromJsonElement(MergeRequest.serializer(), it.jsonObject)
             }
         }
@@ -41,7 +44,7 @@ class MergeRequestRemoteSource(
         val mergeRequests = mutableListOf<MergeRequest>()
         readTo(mergeRequests, response)
         val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        for (page in 2..pagesLeft) {
+        (2..pagesLeft).asyncMap { page ->
             api.get("${baseUri(projectId)}?page=$page&per_page=$perPage&$coercedState").execute().let { response ->
                 readTo(mergeRequests, response)
             }

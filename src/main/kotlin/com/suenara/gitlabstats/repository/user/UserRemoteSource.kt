@@ -3,13 +3,11 @@ package com.suenara.gitlabstats.repository.user
 import com.suenara.gitlabstats.GitlabApi
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.PaginationHeader
+import com.suenara.gitlabstats.asyncMap
 import com.suenara.gitlabstats.executeFor
 import com.suenara.gitlabstats.model.User
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
 
 class UserRemoteSource(private val api: GitlabApi) : UserDataSource {
@@ -48,11 +46,10 @@ class UserRemoteSource(private val api: GitlabApi) : UserDataSource {
         val users = mutableListOf<User>()
         readTo(users, response)
         val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        val scope = CoroutineScope(coroutineContext)
-        (2..pagesLeft).map { page ->
-            scope.async { query(page, perPage).execute() }
+        (2..pagesLeft).asyncMap { page ->
+            query(page, perPage).execute()
         }.forEach { response ->
-            readTo(users, response.await())
+            readTo(users, response)
         }
         return users
     }

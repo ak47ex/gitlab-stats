@@ -9,7 +9,7 @@ class GetProjectMembers(
     private val projectRepository: ProjectRepository,
 ) {
     suspend operator fun invoke(projectName: String): List<User> {
-        val project = projectRepository.findByName(projectName).first { it.name.equals(projectName, true) }
+        val project = projectRepository.find(projectName).first { it.name.equals(projectName, true) }
         return userRepository.getProjectMembers(project.id)
     }
 
