@@ -1,6 +1,5 @@
 package com.suenara.gitlabstats
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import java.net.URI
@@ -13,11 +12,22 @@ class GitlabApi(
     private val privateToken: String,
 ) {
 
-    private val client by lazy {
-        HttpClient.newHttpClient()
-    }
+    private val client: HttpClient
+        get() = HttpClient.newHttpClient()
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
+
+    fun get(query: String): Request {
+        return HttpRequest.newBuilder(URI.create("${apiUrl}/$query"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun post(query: String, args: Map<String, Any?>): Request {
+        TODO("Custom post query is not supported yet!")
+    }
 
     fun getProjectMergeRequests(projectId: Int): String = "$apiUrl/projects/$projectId/merge_requests"
 
@@ -26,15 +36,15 @@ class GitlabApi(
             .GET()
             .header("Private-Token", privateToken)
             .build()
-            .let { RequestImpl(it) }
+            .let { RequestImpl(this, it) }
     }
 
-    fun getApprovesCount(projectId: Int, userId: Long): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests?approved_by_ids[]=$userId&state=merged&per_page=1"))
-            .method("HEAD", HttpRequest.BodyPublishers.noBody())
+    fun getUsers(page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/users?&page=$page&per_page=$perPage"))
+            .GET()
             .header("Private-Token", privateToken)
             .build()
-            .let { RequestImpl(it) }
+            .let { RequestImpl(this, it) }
     }
 
     fun getUser(userId: Long): Request {
@@ -42,52 +52,108 @@ class GitlabApi(
             .GET()
             .header("Private-Token", privateToken)
             .build()
-            .let { RequestImpl(it) }
+            .let { RequestImpl(this, it) }
+    }
+
+    fun findUsers(query: String, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/users?search=$query&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getProjectMembers(projectId: Long, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/members/all?&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getProject(projectId: Long): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getProjects(page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects?&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun findProjects(query: String, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects?search=$query&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
     }
 
     fun execute(request: Request): Response {
-        request as RequestImpl
-        val bodyHandler = if (request.httpRequest.method().equals("HEAD", true)) {
+        return execute((request as RequestImpl).httpRequest)
+    }
+
+    private fun execute(request: HttpRequest): Response {
+        val bodyHandler = if (request.method().equals("HEAD", true)) {
             HttpResponse.BodyHandlers.discarding()
         } else {
             HttpResponse.BodyHandlers.ofString()
         }
-        return client.send(request.httpRequest, bodyHandler).let { ResponseImpl(it) }
-    }
-
-    inline fun <reified T> executeAs(request: Request): T {
-        return execute(request).body().let {
-            val json = Json {
-                this.ignoreUnknownKeys = true
-            }
-            json.decodeFromJsonElement(serializer(T::class.java), it) as T
-        }
+        return client.send(request, bodyHandler).let { ResponseImpl(it) }
     }
 
     interface Request {
-
+        fun execute(): Response
     }
 
-    private class RequestImpl(val httpRequest: HttpRequest) : Request
+    private class RequestImpl(val api: GitlabApi, val httpRequest: HttpRequest) : Request {
+        override fun execute(): Response {
+            return api.execute(httpRequest)
+        }
+    }
 
     interface Response {
-
+        val code: Int
         fun headers(): Map<String, List<String>>
         fun body(): JsonElement
     }
 
     private class ResponseImpl(val httpResponse: HttpResponse<out Any>) : Response {
+
+        override val code: Int
+            get() = httpResponse.statusCode()
+
         override fun headers(): Map<String, List<String>> {
             return httpResponse.headers().map()
         }
 
         override fun body(): JsonElement {
             return httpResponse.body().let { body ->
-                val json = Json {
-                    this.ignoreUnknownKeys = true
-                }
+                val json = JsonFactory()
                 json.parseToJsonElement(body.toString())
             }
         }
+    }
+}
+
+
+inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {
+    return execute(request).body().let {
+        val json = JsonFactory()
+        json.decodeFromJsonElement(serializer(T::class.java), it) as T
+    }
+}
+
+
+inline fun <reified T> GitlabApi.Request.executeFor(): T {
+    return execute().body().let {
+        val json = JsonFactory()
+        json.decodeFromJsonElement(serializer(T::class.java), it) as T
     }
 }

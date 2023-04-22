@@ -1,7 +1,13 @@
+
+buildscript {
+    val objectboxVersion by extra("3.5.1")
+}
+
 plugins {
     kotlin("jvm") version "1.8.10"
     kotlin("plugin.serialization") version "1.8.10"
     application
+    id("io.objectbox") version "3.5.1"
 }
 
 group = "com.suenara"
@@ -11,9 +17,18 @@ repositories {
     mavenCentral()
 }
 
+val objectboxVersion: String by rootProject.extra
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.0-Beta")
+
+    implementation("io.objectbox:objectbox-java:$objectboxVersion")
+
+    // Optional: include all native libraries for distribution
+    // (only the one for the current platform is added by the plugin).
+    implementation("io.objectbox:objectbox-linux:$objectboxVersion")
+    implementation("io.objectbox:objectbox-macos:$objectboxVersion")
+    implementation("io.objectbox:objectbox-windows:$objectboxVersion")
 }
 
 tasks.test {

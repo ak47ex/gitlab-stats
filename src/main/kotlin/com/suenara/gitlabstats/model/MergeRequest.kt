@@ -10,15 +10,15 @@ import kotlinx.serialization.Serializable
 data class MergeRequest(
     val id: Long,
     val iid: Long,
-    @SerialName("project_id")val projectId: Long,
+    @SerialName("project_id") val projectId: Long,
     val title: String,
     val description: String?,
-    val state: String,
-    @SerialName("created_at")val createdAt: String,
-    @SerialName("updated_at")val updatedAt: String,
-    @SerialName("merged_by") val mergedBy: User,
-    @SerialName("merge_user") val mergeUser: User,
-    @SerialName("merged_at") val mergedAt: String,
+    val state: State,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("merged_by") val mergedBy: User?,
+    @SerialName("merge_user") val mergeUser: User?,
+    @SerialName("merged_at") val mergedAt: String?,
     @SerialName("closed_by") val closedBy: User?,
     @SerialName("closed_at") val closedAt: String?,
     @SerialName("target_branch") val targetBranch: String,
@@ -37,9 +37,10 @@ data class MergeRequest(
     @SerialName("work_in_progress") val workInProgress: Boolean,
     @SerialName("milestone") val milestone: String?,
     @SerialName("merge_when_pipeline_succeeds") val mergeWhenPipelineSucceeds: Boolean,
-    @SerialName("merge_status") val mergeStatus: String,
+    @SerialName("merge_status") val mergeStatus: MergeStatus,
+    @SerialName("detailed_merge_status") val detailedMergeStatus: DetailedMergeStatus? = null,
     val sha: String,
-    @SerialName("merge_commit_sha") val mergeCommitSha: String,
+    @SerialName("merge_commit_sha") val mergeCommitSha: String?,
     @SerialName("squash_commit_sha") val squashCommitSha: String?,
     @SerialName("discussion_locked") val discussionLocked: String?,
     @SerialName("should_remove_source_branch") val shouldRemoveSourceBranch: Boolean?,
@@ -53,4 +54,63 @@ data class MergeRequest(
     @SerialName("has_conflicts") val hasConflicts: Boolean,
     @SerialName("blocking_discussions_resolved") val blockingDiscussionsResolved: Boolean,
     @SerialName("approvals_before_merge") val approvalsBeforeMerge: Long?,
-)
+) {
+    @Serializable()
+    enum class State {
+        @SerialName("opened")
+        OPENED,
+
+        @SerialName("closed")
+        CLOSED,
+
+        @SerialName("locked")
+        LOCKED,
+
+        @SerialName("merged")
+        MERGED;
+    }
+
+    @Serializable
+    enum class MergeStatus {
+        @SerialName("cannot_be_merged_recheck")
+        CANNOT_BE_MERGED_RECHECK,
+        @SerialName("can_be_merged")
+        CAN_BE_MERGED,
+        @SerialName("unchecked")
+        UNCHECKED,
+        @SerialName("checking")
+        CHECKING,
+        @SerialName("cannot_be_merged")
+        CANNOT_BE_MERGED
+    }
+
+    @Serializable
+    enum class DetailedMergeStatus {
+        @SerialName("blocked_status")
+        BLOCKED_STATUS, //Blocked by another merge request.
+        @SerialName("broken_status")
+        BROKEN_STATUS, //Can’t merge into the target branch due to a potential conflict.
+        @SerialName("checking")
+        CHECKING, //Git is testing if a valid merge is possible.
+        @SerialName("unchecked")
+        UNCHECKED, //Git has not yet tested if a valid merge is possible.
+        @SerialName("ci_must_pass")
+        CI_MUST_PASS, //A CI/CD pipeline must succeed before merge.
+        @SerialName("ci_still_running")
+        CI_STILL_RUNNING, //A CI/CD pipeline is still running.
+        @SerialName("discussions_not_resolved")
+        DISCUSSIONS_NOT_RESOLVED, //All discussions must be resolved before merge.
+        @SerialName("draft_status")
+        DRAFT_STATUS, //Can’t merge because the merge request is a draft.
+        @SerialName("external_status_checks")
+        EXTERNAL_STATUS_CHECKS, //All status checks must pass before merge.
+        @SerialName("mergeable")
+        MERGEABLE, //The branch can merge cleanly into the target branch.
+        @SerialName("not_approved")
+        NOT_APPROVED, //Approval is required before merge.
+        @SerialName("not_open")
+        NOT_OPEN, //The merge request must be open before merge.
+        @SerialName("policies_denied")
+        POLICIES_DENIED, //The merge request contains denied policies.
+    }
+}
