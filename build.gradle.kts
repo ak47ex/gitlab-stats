@@ -1,10 +1,9 @@
-
 buildscript {
     val objectboxVersion by extra("3.5.1")
 }
 
 plugins {
-    kotlin("jvm") version "1.8.10"
+    kotlin("jvm") version "1.8.21"
     kotlin("plugin.serialization") version "1.8.10"
     application
     id("io.objectbox") version "3.5.1"
@@ -12,6 +11,10 @@ plugins {
 
 group = "com.suenara"
 version = "1.0-SNAPSHOT"
+
+kotlin.sourceSets.all {
+    languageSettings.optIn("kotlin.time.ExperimentalTime")
+}
 
 repositories {
     mavenCentral()

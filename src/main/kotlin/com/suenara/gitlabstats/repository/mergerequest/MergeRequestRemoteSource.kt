@@ -52,8 +52,8 @@ class MergeRequestRemoteSource(
         return mergeRequests
     }
 
-    suspend fun getApprovesCount(projectId: Long, userId: Long): Long {
-        return api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=merged&per_page=1")
+    suspend fun getApprovesCount(projectId: Long, userId: Long, state: MergeRequest.State = MergeRequest.State.MERGED): Long {
+        return api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=${state.name.lowercase()}&per_page=1")
             .execute().paginationTotal
     }
 

@@ -57,6 +57,9 @@ data class MergeRequest(
 ) {
     @Serializable()
     enum class State {
+        @SerialName("all")
+        ALL,
+
         @SerialName("opened")
         OPENED,
 

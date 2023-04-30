@@ -29,16 +29,6 @@ class GitlabApi(
         TODO("Custom post query is not supported yet!")
     }
 
-    fun getProjectMergeRequests(projectId: Int): String = "$apiUrl/projects/$projectId/merge_requests"
-
-    fun getProjectMergeRequests(uri: String): Request {
-        return HttpRequest.newBuilder(URI.create(uri))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
-    }
-
     fun getUsers(page: Int, perPage: Int): Request {
         return HttpRequest.newBuilder(URI.create("$apiUrl/users?&page=$page&per_page=$perPage"))
             .GET()

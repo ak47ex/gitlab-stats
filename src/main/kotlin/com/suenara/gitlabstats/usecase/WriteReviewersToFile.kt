@@ -8,15 +8,17 @@ import kotlin.math.absoluteValue
 class WriteReviewersToFile(private val filename: String) {
 
     private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yy")
+
     suspend operator fun invoke(reviewers: Collection<GetReviewersInfo.ReviewerInfo>) {
         val previousRecord = readBefore()
         val current = LocalDate.now().format(dateFormatter)
-        val file = File("$current $filename.csv")
+        val file = file(current)
+
         file.bufferedWriter().use { writer ->
             writer.appendLine(HEADER)
             reviewers.forEachIndexed { index, (reviewed, user) ->
                 val previous = previousRecord[user.username]
-                val indexChange = (index + 1 - (previous?.position ?: 0)).let {
+                val indexChange = (previous?.position?.let { index + 1 - it } ?: 0).let {
                     when {
                         it < 0 -> "↑${it.absoluteValue}"
                         it > 0 -> "↓$it"
@@ -56,7 +58,10 @@ class WriteReviewersToFile(private val filename: String) {
         return result
     }
 
-    private fun file(date: String) = File("$date $filename.csv")
+    private fun file(date: String) = File("reviewers/$date $filename.csv").apply {
+        parentFile.mkdirs()
+    }
+
     private data class Line(
         val position: Int,
         val reviewed: Int,

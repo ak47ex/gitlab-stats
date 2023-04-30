@@ -12,11 +12,13 @@ class GetReviewersInfo(
 ) {
 
     suspend operator fun invoke(projectId: Long, vararg userIds: Long): Collection<ReviewerInfo> {
+        if (userIds.isEmpty()) {
+            return emptyList()
+        }
+
         val members = userIds.toList().asyncMap { userRepository.getUser(it) }
 
-        val priorityQueue = PriorityQueue<ReviewerInfo>(members.size) { a, b ->
-            a.approved.compareTo(b.approved) * -1
-        }
+        val priorityQueue = createQueue(members.size)
         members.asyncMap { user ->
             val count = mergeRequestRepository.getApprovesCount(projectId, user.id)
             ReviewerInfo(count, user)
@@ -38,9 +40,7 @@ class GetReviewersInfo(
             userRepository.getAll()
         }
 
-        val priorityQueue = PriorityQueue<ReviewerInfo>(members.size) { a, b ->
-            a.approved.compareTo(b.approved) * -1
-        }
+        val priorityQueue = createQueue(members.size)
         members.asyncMap { user ->
             val count = mergeRequestRepository.getApprovesCount(projectId, user.id)
             ReviewerInfo(count, user)
@@ -55,6 +55,14 @@ class GetReviewersInfo(
         }
     }
 
+    private fun createQueue(initialSize: Int): Queue<ReviewerInfo> = PriorityQueue(initialSize) { a, b ->
+        val comparison = b.approved.compareTo(a.approved)
+        if (comparison == 0) {
+            a.user.id.compareTo(b.user.id)
+        } else {
+            comparison
+        }
+    }
     data class ReviewerInfo(val approved: Long, val user: User)
 
 }
