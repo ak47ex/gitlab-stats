@@ -1,5 +1,6 @@
-package com.suenara.gitlabstats
+package com.suenara.gitlabstats.network
 
+import com.suenara.gitlabstats.JsonFactory
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import java.net.URI
@@ -27,6 +28,38 @@ class GitlabApi(
 
     fun post(query: String, args: Map<String, Any?>): Request {
         TODO("Custom post query is not supported yet!")
+    }
+
+    fun getGroups(page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun findGroups(query: String, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&search=$query&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getGroup(groupId: Long): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/groups/$groupId"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getGroupMembers(groupId: Long, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/groups/$groupId/members/all?&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
     }
 
     fun getUsers(page: Int, perPage: Int): Request {

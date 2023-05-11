@@ -1,4 +1,4 @@
-package com.suenara.gitlabstats
+package com.suenara.gitlabstats.network
 
 val PER_PAGE_LIMIT = 100
 

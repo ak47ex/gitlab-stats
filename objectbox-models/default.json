@@ -70,9 +70,58 @@
         }
       ],
       "relations": []
+    },
+    {
+      "id": "3:4938144724377474340",
+      "lastPropertyId": "8:3474678859579190860",
+      "name": "GroupData",
+      "properties": [
+        {
+          "id": "1:1967934676025400612",
+          "name": "id",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:1688176701185258478",
+          "name": "name",
+          "type": 9
+        },
+        {
+          "id": "3:990997023591875713",
+          "name": "description",
+          "type": 9
+        },
+        {
+          "id": "4:2259394716159318404",
+          "name": "path",
+          "type": 9
+        },
+        {
+          "id": "5:6678512745264504066",
+          "name": "avatarUrl",
+          "type": 9
+        },
+        {
+          "id": "6:1304644541947855970",
+          "name": "fullName",
+          "type": 9
+        },
+        {
+          "id": "7:1948527209347460529",
+          "name": "fullPath",
+          "type": 9
+        },
+        {
+          "id": "8:3474678859579190860",
+          "name": "webUrl",
+          "type": 9
+        }
+      ],
+      "relations": []
     }
   ],
-  "lastEntityId": "2:7894454178969855242",
+  "lastEntityId": "3:4938144724377474340",
   "lastIndexId": "0:0",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",

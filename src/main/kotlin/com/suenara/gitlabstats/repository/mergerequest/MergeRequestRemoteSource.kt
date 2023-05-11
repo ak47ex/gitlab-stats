@@ -1,15 +1,13 @@
+@file:Suppress("RedundantSuspendModifier")
+
 package com.suenara.gitlabstats.repository.mergerequest
 
-import com.suenara.gitlabstats.GitlabApi
-import com.suenara.gitlabstats.JsonFactory
-import com.suenara.gitlabstats.PaginationHeader
-import com.suenara.gitlabstats.asyncMap
-import com.suenara.gitlabstats.executeFor
 import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlin.math.ceil
+import com.suenara.gitlabstats.network.GitlabApi
+import com.suenara.gitlabstats.network.executeFor
+import com.suenara.gitlabstats.util.pagination
+import com.suenara.gitlabstats.util.paginationTotal
 
 class MergeRequestRemoteSource(
     private val api: GitlabApi,
@@ -28,31 +26,17 @@ class MergeRequestRemoteSource(
     }
 
     suspend fun getAll(projectId: Long, query: Query): List<MergeRequest> {
-        val perPage = 50
         val coercedState = query.asString()
-        val response = api.get("${baseUri(projectId)}?page=1&per_page=$perPage&$coercedState").execute()
-        val total = response.paginationTotal
-
-        val json = JsonFactory()
-
-        fun readTo(destination: MutableList<MergeRequest>, response: GitlabApi.Response) {
-            response.body().jsonArray.mapTo(destination) {
-                json.decodeFromJsonElement(MergeRequest.serializer(), it.jsonObject)
-            }
+        return pagination { page, perPage ->
+            api.get("${baseUri(projectId)}?page=$page&per_page=$perPage&$coercedState")
         }
-
-        val mergeRequests = mutableListOf<MergeRequest>()
-        readTo(mergeRequests, response)
-        val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        (2..pagesLeft).asyncMap { page ->
-            api.get("${baseUri(projectId)}?page=$page&per_page=$perPage&$coercedState").execute().let { response ->
-                readTo(mergeRequests, response)
-            }
-        }
-        return mergeRequests
     }
 
-    suspend fun getApprovesCount(projectId: Long, userId: Long, state: MergeRequest.State = MergeRequest.State.MERGED): Long {
+    suspend fun getApprovesCount(
+        projectId: Long,
+        userId: Long,
+        state: MergeRequest.State = MergeRequest.State.MERGED
+    ): Long {
         return api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=${state.name.lowercase()}&per_page=1")
             .execute().paginationTotal
     }
@@ -85,6 +69,4 @@ class MergeRequestRemoteSource(
     }
 
     private fun baseUri(projectId: Long) = "projects/${projectId}/merge_requests"
-    private val GitlabApi.Response.paginationTotal: Long
-        get() = headers()[PaginationHeader.TOTAL]!!.first().toLong()
 }

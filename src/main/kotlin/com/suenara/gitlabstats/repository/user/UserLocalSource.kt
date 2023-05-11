@@ -22,8 +22,11 @@ class UserLocalSource(private val userStorage: Box<UserData>, private val mapper
     }
 
     override suspend fun find(query: String): List<User> {
-        return userStorage.query(UserData_.username.contains(query).or(UserData_.name.contains(query))).build().find().map(mapper::userFromData)
+        return userStorage.query(UserData_.username.contains(query).or(UserData_.name.contains(query))).build().find()
+            .map(mapper::userFromData)
     }
 
     override suspend fun getProjectMembers(projectId: Long): List<User> = emptyList()
+
+    override suspend fun getGroupMembers(groupId: Long): List<User> = emptyList()
 }

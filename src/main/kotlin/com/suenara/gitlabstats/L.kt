@@ -1,16 +1,31 @@
 package com.suenara.gitlabstats
 
+import com.suenara.gitlabstats.console.Format.green
+import com.suenara.gitlabstats.console.Format.red
+import com.suenara.gitlabstats.console.Format.yellow
 import com.suenara.gitlabstats.util.threadLocal
+import java.time.LocalDateTime
+import java.time.chrono.ChronoLocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.*
 
 object L {
+    private const val DEBUG = false
 
     private val sb by threadLocal { StringBuilder() }
 
     private val config = BitSet()
+    private val emptyStackTrace = StackTraceElement("", "", "", 0)
+    private val date: ChronoLocalDateTime<*>
+        get() = LocalDateTime.now()
+    private val dateTimeFormatter by lazy { DateTimeFormatter.ofPattern("HH:mm:ss") }
 
     init {
-        enable(Info.THREAD, Info.CLASS_NAME, Info.LINE_NUMBER)
+        if (DEBUG) {
+            enable(Info.TIMESTAMP, Info.THREAD, Info.CLASS_NAME, Info.LINE_NUMBER)
+        } else {
+            enable(Info.TIMESTAMP)
+        }
     }
 
     fun info(vararg args: Any?) {
@@ -23,22 +38,30 @@ object L {
     }
 
     fun warn(vararg args: Any?) {
-        println(args.contentToString())
+        println(args.contentToString().yellow)
     }
 
     fun error(vararg args: Any?) {
-        println(args.contentToString())
+        println(args.contentToString().red)
     }
 
     private fun enrichData(buffer: StringBuilder) {
-        val stackTrace = Thread.currentThread().stackTrace
-            .asSequence()
-            .drop(1)
-            .first { it.className != this.javaClass.canonicalName }
+        val callee = Info.methodInfo.any { config[it.ordinal] }
+
+        val stackTrace = if (callee) {
+            Thread.currentThread().stackTrace
+                .asSequence()
+                .drop(1)
+                .first { it.className != this.javaClass.canonicalName }
+        } else {
+            emptyStackTrace
+        }
+
         with(buffer) {
             val start = length
+            on(Info.TIMESTAMP) { append(date.format(dateTimeFormatter).yellow)}
             on(Info.THREAD) { append("Thread:").append(Thread.currentThread().name).append(", ") }
-            val callee = Info.methodInfo.any { config[it.ordinal] }
+
             if (callee) append("[")
             with(stackTrace) {
                 on(Info.CLASS_NAME) { append(className.substringAfterLast(".")).append(":") }
@@ -47,7 +70,7 @@ object L {
             }
             if (callee) append("]")
 
-            if (length > start) append(" >> ")
+            if (length > start) append(" >> ".green)
         }
     }
 
@@ -60,6 +83,7 @@ object L {
     }
 
     enum class Info {
+        TIMESTAMP,
         THREAD,
         CLASS_NAME,
         METHOD_NAME,
@@ -67,7 +91,7 @@ object L {
         ;
 
         companion object {
-            val methodInfo: List<Info> = listOf(Info.CLASS_NAME, Info.METHOD_NAME, Info.LINE_NUMBER)
+            val methodInfo: List<Info> = listOf(CLASS_NAME, METHOD_NAME, LINE_NUMBER)
         }
     }
 }

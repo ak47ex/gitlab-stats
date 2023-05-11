@@ -35,4 +35,8 @@ class UserRepository(
     suspend fun getProjectMembers(projectId: Long): List<User> {
         return remoteDataSource.getProjectMembers(projectId).onEach { localDataSource.put(it) }
     }
+
+    suspend fun getGroupMembers(groupId: Long): List<User> {
+        return remoteDataSource.getGroupMembers(groupId).onEach { localDataSource.put(it) }
+    }
 }

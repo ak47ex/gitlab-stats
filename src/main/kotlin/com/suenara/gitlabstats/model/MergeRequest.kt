@@ -1,3 +1,5 @@
+@file:Suppress("unused")
+
 package com.suenara.gitlabstats.model
 
 import kotlinx.serialization.SerialName
@@ -77,12 +79,16 @@ data class MergeRequest(
     enum class MergeStatus {
         @SerialName("cannot_be_merged_recheck")
         CANNOT_BE_MERGED_RECHECK,
+
         @SerialName("can_be_merged")
         CAN_BE_MERGED,
+
         @SerialName("unchecked")
         UNCHECKED,
+
         @SerialName("checking")
         CHECKING,
+
         @SerialName("cannot_be_merged")
         CANNOT_BE_MERGED
     }
@@ -91,28 +97,40 @@ data class MergeRequest(
     enum class DetailedMergeStatus {
         @SerialName("blocked_status")
         BLOCKED_STATUS, //Blocked by another merge request.
+
         @SerialName("broken_status")
         BROKEN_STATUS, //Can’t merge into the target branch due to a potential conflict.
+
         @SerialName("checking")
         CHECKING, //Git is testing if a valid merge is possible.
+
         @SerialName("unchecked")
         UNCHECKED, //Git has not yet tested if a valid merge is possible.
+
         @SerialName("ci_must_pass")
         CI_MUST_PASS, //A CI/CD pipeline must succeed before merge.
+
         @SerialName("ci_still_running")
         CI_STILL_RUNNING, //A CI/CD pipeline is still running.
+
         @SerialName("discussions_not_resolved")
         DISCUSSIONS_NOT_RESOLVED, //All discussions must be resolved before merge.
+
         @SerialName("draft_status")
         DRAFT_STATUS, //Can’t merge because the merge request is a draft.
+
         @SerialName("external_status_checks")
         EXTERNAL_STATUS_CHECKS, //All status checks must pass before merge.
+
         @SerialName("mergeable")
         MERGEABLE, //The branch can merge cleanly into the target branch.
+
         @SerialName("not_approved")
         NOT_APPROVED, //Approval is required before merge.
+
         @SerialName("not_open")
         NOT_OPEN, //The merge request must be open before merge.
+
         @SerialName("policies_denied")
         POLICIES_DENIED, //The merge request contains denied policies.
     }

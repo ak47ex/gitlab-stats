@@ -1,0 +1,86 @@
+{
+  "_note1": "KEEP THIS FILE! Check it into a version control system (VCS) like git.",
+  "_note2": "ObjectBox manages crucial IDs for your object model. See docs for details.",
+  "_note3": "If you have VCS merge conflicts, you must resolve them according to ObjectBox docs.",
+  "entities": [
+    {
+      "id": "1:437906298797148670",
+      "lastPropertyId": "4:491982616382797426",
+      "name": "ProjectData",
+      "properties": [
+        {
+          "id": "1:6497684011990542160",
+          "name": "id",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:1010620747890369981",
+          "name": "name",
+          "type": 9
+        },
+        {
+          "id": "3:6872926010856224840",
+          "name": "description",
+          "type": 9
+        },
+        {
+          "id": "4:491982616382797426",
+          "name": "path",
+          "type": 9
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "2:7894454178969855242",
+      "lastPropertyId": "6:4666208699637968507",
+      "name": "UserData",
+      "properties": [
+        {
+          "id": "1:9009480074358005735",
+          "name": "id",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:8966329066554464239",
+          "name": "username",
+          "type": 9
+        },
+        {
+          "id": "3:584303881069515504",
+          "name": "name",
+          "type": 9
+        },
+        {
+          "id": "4:6493555791108479610",
+          "name": "state",
+          "type": 9
+        },
+        {
+          "id": "5:5446709934206588861",
+          "name": "avatarUrl",
+          "type": 9
+        },
+        {
+          "id": "6:4666208699637968507",
+          "name": "webUrl",
+          "type": 9
+        }
+      ],
+      "relations": []
+    }
+  ],
+  "lastEntityId": "2:7894454178969855242",
+  "lastIndexId": "0:0",
+  "lastRelationId": "0:0",
+  "lastSequenceId": "0:0",
+  "modelVersion": 5,
+  "modelVersionParserMinimum": 5,
+  "retiredEntityUids": [],
+  "retiredIndexUids": [],
+  "retiredPropertyUids": [],
+  "retiredRelationUids": [],
+  "version": 1
+}

@@ -7,7 +7,9 @@ import io.objectbox.kotlin.boxFor
 object Box {
     private val store: BoxStore = MyObjectBox.builder().name("gitlab-db").build()
 
-    fun userStore(): Box<UserData> = store.boxFor<UserData>()
+    fun userStore(): Box<UserData> = store.boxFor()
 
-    fun projectStore(): Box<ProjectData> = store.boxFor<ProjectData>()
+    fun projectStore(): Box<ProjectData> = store.boxFor()
+
+    fun groupStore(): Box<GroupData> = store.boxFor()
 }
