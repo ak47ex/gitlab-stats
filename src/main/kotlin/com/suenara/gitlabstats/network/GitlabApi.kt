@@ -7,6 +7,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Duration
 
 class GitlabApi(
     gitlabUrl: String,
@@ -14,7 +15,10 @@ class GitlabApi(
 ) {
 
     private val client: HttpClient
-        get() = HttpClient.newHttpClient()
+        get() = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(30))
+            .build()
+
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
 

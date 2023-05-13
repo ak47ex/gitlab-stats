@@ -12,6 +12,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
     val getReviewersInfo: GetReviewersInfo
         get() = GetReviewersInfo(
             repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
             repositoryFactory.mergeRequestRepository
         )
     val getReviewersInfoByGroup: GetReviewersInfoByGroup

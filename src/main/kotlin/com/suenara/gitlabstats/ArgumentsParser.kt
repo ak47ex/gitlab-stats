@@ -43,6 +43,7 @@ class ArgumentsParser(args: Array<String>, private val isStrictMode: Boolean = f
         URL("u", "url"),
         PROJECT_ID("pid", "project_id"),
         GROUP_ID("gid", "group_id"),
+        ACTIONS("a", "actions")
         ;
 
         internal companion object {
