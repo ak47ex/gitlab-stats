@@ -41,7 +41,8 @@ class ArgumentsParser(args: Array<String>, private val isStrictMode: Boolean = f
     enum class Argument(private val short: String, private val full: String) {
         TOKEN("t", "token"),
         URL("u", "url"),
-        PROJECT_ID("pid", "project_id")
+        PROJECT_ID("pid", "project_id"),
+        GROUP_ID("gid", "group_id"),
         ;
 
         internal companion object {

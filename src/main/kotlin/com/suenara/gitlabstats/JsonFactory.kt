@@ -6,6 +6,7 @@ object JsonFactory {
     operator fun invoke(): Json {
         return Json {
             this.ignoreUnknownKeys = true
+            this.isLenient = true
         }
     }
 }

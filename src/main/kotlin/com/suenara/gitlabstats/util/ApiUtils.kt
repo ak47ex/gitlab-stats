@@ -2,11 +2,11 @@ package com.suenara.gitlabstats.util
 
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.L
-import com.suenara.gitlabstats.asyncMap
 import com.suenara.gitlabstats.model.Error
 import com.suenara.gitlabstats.network.ApiException
 import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.network.PaginationHeader
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -38,9 +38,9 @@ internal suspend fun <T : Any> pagination(
         val items = mutableListOf<T>()
         readTo(items, response)
         val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        (2..pagesLeft).asyncMap { page ->
+        (2..pagesLeft).asFlow().concurrentMap { page ->
             query(page, perPage).execute()
-        }.forEach { response ->
+        }.collect { response ->
             readTo(items, response)
         }
         return items
@@ -48,10 +48,10 @@ internal suspend fun <T : Any> pagination(
         runCatching {
             JsonFactory().decodeFromJsonElement(Error.serializer(), response.body())
         }.onSuccess { error ->
-            L.error("Failed with response: ${error}")
+            L.error("Failed with error in response: ${error}")
             throw ApiException(error, t)
         }.onFailure {
-            L.error("Failed with response: ${t}")
+            L.error("Failed with response: ${response.body()}", t)
         }
         throw t
     }

@@ -30,9 +30,9 @@ data class Group(
     @SerialName("full_path") val fullPath: String,
     @SerialName("created_at") val createdAt: String,
     @SerialName("parent_id") val parentId: String?,
-    @SerialName("ldap_cn") val ldapCn: String,
-    @SerialName("ldap_access") val ldapAccess: Role,
-    @SerialName("ldap_group_links") val ldapGroupLinks: List<LdapGroupLink>,
+    @SerialName("ldap_cn") val ldapCn: String?,
+    @SerialName("ldap_access") val ldapAccess: Role?,
+    @SerialName("ldap_group_links") val ldapGroupLinks: List<LdapGroupLink> = emptyList(),
     @SerialName("marked_for_deletion_on") val markedForDeletionOn: String?,
 ) {
     @Serializable

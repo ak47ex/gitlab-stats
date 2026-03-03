@@ -5,14 +5,14 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.absoluteValue
 
-class WriteReviewersToFile(private val filename: String) {
+class WriteReviewersToFile() {
 
     private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yy")
 
-    suspend operator fun invoke(reviewers: Collection<GetReviewersInfo.ReviewerInfo>) {
-        val previousRecord = readBefore()
+    suspend operator fun invoke(fileName: String, reviewers: Collection<GetReviewersInfo.ReviewerInfo>) {
+        val previousRecord = readBefore(fileName)
         val current = LocalDate.now().format(dateFormatter)
-        val file = file(current)
+        val file = file(fileName, current)
 
         file.bufferedWriter().use { writer ->
             writer.appendLine(HEADER)
@@ -33,10 +33,10 @@ class WriteReviewersToFile(private val filename: String) {
         }
     }
 
-    private suspend fun readBefore(): Map<String, Line> {
+    private suspend fun readBefore(fileName: String): Map<String, Line> {
         val previous = (1..10L).firstNotNullOfOrNull { days ->
             val date = LocalDate.now().minusDays(days).format(dateFormatter)
-            file(date).takeIf(File::exists)
+            file(fileName, date).takeIf(File::exists)
         }
 
         val result = mutableMapOf<String, Line>()
@@ -58,7 +58,7 @@ class WriteReviewersToFile(private val filename: String) {
         return result
     }
 
-    private fun file(date: String) = File("reviewers/$date $filename.csv").apply {
+    private fun file(filename: String, date: String) = File("reviewers/$date $filename.csv").apply {
         parentFile.mkdirs()
     }
 

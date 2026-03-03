@@ -59,7 +59,7 @@ object L {
 
         with(buffer) {
             val start = length
-            on(Info.TIMESTAMP) { append(date.format(dateTimeFormatter).yellow)}
+            on(Info.TIMESTAMP) { append(date.format(dateTimeFormatter).yellow).append(" ")}
             on(Info.THREAD) { append("Thread:").append(Thread.currentThread().name).append(", ") }
 
             if (callee) append("[")

@@ -1,4 +1,4 @@
-package com.suenara.gitlabstats
+package com.suenara.gitlabstats.util
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async

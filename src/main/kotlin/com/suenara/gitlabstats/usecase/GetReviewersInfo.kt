@@ -1,9 +1,11 @@
 package com.suenara.gitlabstats.usecase
 
-import com.suenara.gitlabstats.asyncMap
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
+import com.suenara.gitlabstats.util.concurrentMap
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.toCollection
 import java.util.*
 
 class GetReviewersInfo(
@@ -16,15 +18,14 @@ class GetReviewersInfo(
             return emptyList()
         }
 
-        val members = userIds.toList().asyncMap { userRepository.getUser(it) }
-
-        val priorityQueue = createQueue(members.size)
-        members.asyncMap { user ->
-            val count = mergeRequestRepository.getApprovesCount(projectId, user.id)
-            ReviewerInfo(count, user)
-        }.forEach {
-            priorityQueue.add(it)
-        }
+        val priorityQueue = createQueue(userIds.size)
+        userIds.asFlow()
+            .concurrentMap { userRepository.getUser(it) }
+            .concurrentMap { user: User ->
+                val count = mergeRequestRepository.getApprovesCount(projectId, user.id)
+                ReviewerInfo(count, user)
+            }
+            .toCollection(priorityQueue)
 
         return buildList {
             while (priorityQueue.isNotEmpty()) {
@@ -41,12 +42,10 @@ class GetReviewersInfo(
         }
 
         val priorityQueue = createQueue(members.size)
-        members.asyncMap { user ->
+        members.asFlow().concurrentMap { user ->
             val count = mergeRequestRepository.getApprovesCount(projectId, user.id)
             ReviewerInfo(count, user)
-        }.forEach {
-            priorityQueue.add(it)
-        }
+        }.toCollection(priorityQueue)
 
         return buildList {
             while (priorityQueue.isNotEmpty()) {
@@ -63,6 +62,7 @@ class GetReviewersInfo(
             comparison
         }
     }
+
     data class ReviewerInfo(val approved: Long, val user: User)
 
 }
