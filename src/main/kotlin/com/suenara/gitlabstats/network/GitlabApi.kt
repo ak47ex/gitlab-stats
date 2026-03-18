@@ -1,6 +1,7 @@
 package com.suenara.gitlabstats.network
 
 import com.suenara.gitlabstats.JsonFactory
+import com.suenara.gitlabstats.L
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import java.net.URI
@@ -8,6 +9,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import kotlin.random.Random
 
 class GitlabApi(
     gitlabUrl: String,
@@ -141,7 +143,16 @@ class GitlabApi(
 
     private class RequestImpl(val api: GitlabApi, val httpRequest: HttpRequest) : Request {
         override fun execute(): Response {
-            return api.execute(httpRequest)
+            var retryCount = 3
+            while (true) {
+                val result = api.execute(httpRequest)
+                if (result.code == 200 || retryCount <= 0) {
+                    return result
+                } else {
+                    retryCount--
+                    Thread.sleep(Random.nextLong(100, 1000))
+                }
+            }
         }
     }
 
@@ -181,6 +192,11 @@ inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {
 inline fun <reified T> GitlabApi.Request.executeFor(): T {
     return execute().body().let {
         val json = JsonFactory()
-        json.decodeFromJsonElement(serializer(T::class.java), it) as T
+        try {
+            json.decodeFromJsonElement(serializer(T::class.java), it) as T
+        } catch (t: Throwable) {
+            L.warn(t)
+            throw t
+        }
     }
 }

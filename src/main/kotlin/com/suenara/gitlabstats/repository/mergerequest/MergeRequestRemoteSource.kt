@@ -8,6 +8,7 @@ import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.network.executeFor
 import com.suenara.gitlabstats.util.pagination
 import com.suenara.gitlabstats.util.paginationTotal
+import com.suenara.gitlabstats.util.queryList
 
 class MergeRequestRemoteSource(
     private val api: GitlabApi,
@@ -32,6 +33,12 @@ class MergeRequestRemoteSource(
         }
     }
 
+
+    suspend fun getAll(projectId: Long, query: Query, page: Int, perPage: Int): List<MergeRequest> {
+        val coercedState = query.asString()
+        return api.get("${baseUri(projectId)}?page=$page&per_page=$perPage&$coercedState").queryList()
+    }
+
     suspend fun getApprovesCount(
         projectId: Long,
         userId: Long,
@@ -53,6 +60,8 @@ class MergeRequestRemoteSource(
         authorUsername?.let { append("&author_username=$it") }
         approvedById?.let { append("&approved_by_ids[]=$it") }
         approved?.let { append("&approved=${if (it) "yes" else "no"}") }
+        orderBy?.let { append("&order=${it.attribute}")}
+        ascendingSort?.let { append("&sort=${if (it) "asc" else "desc"}") }
     }
 
     data class Query(
@@ -62,7 +71,13 @@ class MergeRequestRemoteSource(
         val authorUsername: String? = null,
         val approvedById: Long? = null,
         val approved: Boolean? = null,
+        val orderBy: OrderBy? = null,
+        val ascendingSort: Boolean? = null
     ) {
+
+        enum class OrderBy(val attribute: String) {
+            MERGED_AT("merged_at"), CREATED_AT("created_at"), UPDATED_AT("updated_at"), TITLE("title")
+        }
         companion object {
             val ALL = Query()
         }

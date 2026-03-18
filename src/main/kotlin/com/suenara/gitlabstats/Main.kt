@@ -10,7 +10,6 @@ import kotlinx.serialization.json.jsonArray
 import java.io.File
 
 suspend fun main(args: Array<String>) {
-    Environment
     L.info("\nApplication launched!")
 
     val arguments = ArgumentsParser(args, true)
@@ -24,6 +23,9 @@ suspend fun main(args: Array<String>) {
 
     val actionController = ActionController().apply {
         register(PrintReviewersAction(useCaseFactory))
+//        register(PrintReviewersRetrospectivelyAction(useCaseFactory))
+//        register(CollectSummaryAction())
+//        register(CollectOpenMrsAction(useCaseFactory))
     }
 
     val json = File(arguments[ArgumentsParser.Argument.ACTIONS]!!).inputStream().let {

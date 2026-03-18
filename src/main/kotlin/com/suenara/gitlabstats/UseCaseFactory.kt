@@ -2,10 +2,7 @@
 
 package com.suenara.gitlabstats
 
-import com.suenara.gitlabstats.usecase.GetProjectMembers
-import com.suenara.gitlabstats.usecase.GetReviewersInfo
-import com.suenara.gitlabstats.usecase.GetReviewersInfoByGroup
-import com.suenara.gitlabstats.usecase.WriteReviewersToFile
+import com.suenara.gitlabstats.usecase.*
 
 class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
 
@@ -31,4 +28,17 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
 
     val writeReviewersToFile: WriteReviewersToFile
         get() = WriteReviewersToFile()
+
+    val getOpenMergeRequests: GetOpenMergeRequests
+        get() = GetOpenMergeRequests(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository
+        )
+
+    val getMergedMergeRequests: GetMergedMergeRequests
+        get() = GetMergedMergeRequests(
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository
+        )
 }

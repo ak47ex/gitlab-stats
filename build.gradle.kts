@@ -3,8 +3,8 @@ buildscript {
 }
 
 plugins {
-    kotlin("jvm") version "1.8.21"
-    kotlin("plugin.serialization") version "1.8.10"
+    kotlin("jvm") version "1.9.23"
+    kotlin("plugin.serialization") version "1.9.23"
     application
     id("io.objectbox") version "3.5.1"
 }

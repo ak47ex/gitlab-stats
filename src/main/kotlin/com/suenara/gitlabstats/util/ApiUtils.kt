@@ -11,51 +11,75 @@ import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.serializer
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.InvocationKind
+import kotlin.contracts.contract
 import kotlin.math.ceil
 import kotlin.reflect.KClass
+
+internal val json = JsonFactory()
+
+internal suspend inline fun <reified T : Any> GitlabApi.Request.queryList(): List<T> {
+    return execute()
+        .wrapApiError { response ->
+            mutableListOf<T>().also { response.readArrayTo(it) }
+        }
+}
 
 internal suspend inline fun <reified T : Any> pagination(noinline query: suspend (page: Int, perPage: Int) -> GitlabApi.Request): List<T> =
     pagination(T::class, query)
 
-@OptIn(InternalSerializationApi::class)
 internal suspend fun <T : Any> pagination(
     clazz: KClass<T>,
     query: suspend (page: Int, perPage: Int) -> GitlabApi.Request
 ): List<T> {
     val perPage = 50
-    val response = query(1, perPage).execute()
-    try {
-        val total = response.paginationTotal
+    return query(1, perPage)
+        .execute()
+        .wrapApiError { response ->
+            val total = response.paginationTotal
 
-        val json = JsonFactory()
-
-        fun readTo(destination: MutableList<T>, response: GitlabApi.Response) {
-            response.body().jsonArray.mapTo(destination) {
-                json.decodeFromJsonElement(clazz.serializer(), it.jsonObject)
+            val items = mutableListOf<T>()
+            response.readArrayTo(items, clazz)
+            val pagesLeft = ceil(total / perPage.toDouble()).toInt()
+            (2..pagesLeft).asFlow().concurrentMap { page ->
+                query(page, perPage).execute()
+            }.collect { response ->
+                response.readArrayTo(items, clazz)
             }
+            items
         }
+}
 
-        val items = mutableListOf<T>()
-        readTo(items, response)
-        val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-        (2..pagesLeft).asFlow().concurrentMap { page ->
-            query(page, perPage).execute()
-        }.collect { response ->
-            readTo(items, response)
-        }
-        return items
+@OptIn(ExperimentalContracts::class)
+inline fun <reified T> GitlabApi.Response.wrapApiError(block: (GitlabApi.Response) -> T): T {
+    contract {
+        callsInPlace(block, InvocationKind.EXACTLY_ONCE)
+    }
+    return try {
+        block(this)
     } catch (t: Throwable) {
         runCatching {
-            JsonFactory().decodeFromJsonElement(Error.serializer(), response.body())
+            JsonFactory().decodeFromJsonElement(Error.serializer(), body())
         }.onSuccess { error ->
             L.error("Failed with error in response: ${error}")
             throw ApiException(error, t)
         }.onFailure {
-            L.error("Failed with response: ${response.body()}", t)
+            L.error("Failed with response: ${body()}", t)
         }
         throw t
     }
 }
+
+@OptIn(InternalSerializationApi::class)
+internal fun <T : Any> GitlabApi.Response.readArrayTo(destination: MutableList<T>, clazz: KClass<T>) {
+    body().jsonArray.mapTo(destination) {
+        json.decodeFromJsonElement(clazz.serializer(), it.jsonObject)
+    }
+}
+
+internal inline fun <reified T : Any> GitlabApi.Response.readArrayTo(destination: MutableList<T>) =
+    readArrayTo(destination, T::class)
 
 internal val GitlabApi.Response.paginationTotal: Long
     get() = headers()[PaginationHeader.TOTAL]!!.first().toLong()

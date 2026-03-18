@@ -9,9 +9,9 @@ class WriteReviewersToFile() {
 
     private val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yy")
 
-    suspend operator fun invoke(fileName: String, reviewers: Collection<GetReviewersInfo.ReviewerInfo>) {
+    suspend operator fun invoke(fileName: String, reviewers: Collection<GetReviewersInfo.ReviewerInfo>, date: LocalDate = LocalDate.now()) {
         val previousRecord = readBefore(fileName)
-        val current = LocalDate.now().format(dateFormatter)
+        val current = date.format(dateFormatter)
         val file = file(fileName, current)
 
         file.bufferedWriter().use { writer ->
@@ -34,7 +34,7 @@ class WriteReviewersToFile() {
     }
 
     private suspend fun readBefore(fileName: String): Map<String, Line> {
-        val previous = (1..10L).firstNotNullOfOrNull { days ->
+        val previous = (1..100L).firstNotNullOfOrNull { days ->
             val date = LocalDate.now().minusDays(days).format(dateFormatter)
             file(fileName, date).takeIf(File::exists)
         }

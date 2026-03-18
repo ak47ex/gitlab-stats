@@ -17,7 +17,7 @@ data class ApprovalStatus(
     @SerialName("iid") val iid: Long,
     @SerialName("project_id") val projectId: Long,
     @SerialName("title") val title: String,
-    @SerialName("description") val description: String,
+    @SerialName("description") val description: String?,
     @SerialName("state") val state: String,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,

@@ -19,13 +19,43 @@ class MergeRequestRepository(
         return remoteSource.find(projectId, query)
     }
 
-    suspend fun getAllFromAuthor(projectId: Long, authorId: Long): List<MergeRequest> {
+    suspend fun getAllOpenedFromAuthor(projectId: Long, authorId: Long): List<MergeRequest> {
         return remoteSource.getAll(
             projectId, MergeRequestRemoteSource.Query(
                 authorId = authorId, state = MergeRequest.State.OPENED
             )
         )
     }
+
+    suspend fun getAllMergedFromAuthor(projectId: Long, authorId: Long): List<MergeRequest> {
+        return remoteSource.getAll(
+            projectId, MergeRequestRemoteSource.Query(
+                authorId = authorId, state = MergeRequest.State.MERGED
+            )
+        )
+    }
+
+
+    suspend fun getAllMerged(projectId: Long): List<MergeRequest> {
+        return remoteSource.getAll(
+            projectId, MergeRequestRemoteSource.Query(
+                state = MergeRequest.State.MERGED
+            )
+        )
+    }
+
+    suspend fun getAllMerged(projectId: Long, page: Int, perPage: Int): List<MergeRequest> {
+        return remoteSource.getAll(
+            projectId, MergeRequestRemoteSource.Query(
+                state = MergeRequest.State.MERGED,
+                orderBy = MergeRequestRemoteSource.Query.OrderBy.MERGED_AT,
+                ascendingSort = false,
+            ),
+            page = page,
+            perPage = perPage
+        )
+    }
+
 
     suspend fun getApprovalStatus(projectId: Long, mergeRequestId: Long): ApprovalStatus {
         return remoteSource.getApprovalStatus(projectId, mergeRequestId)
