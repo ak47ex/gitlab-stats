@@ -20,7 +20,6 @@ class UserRepository(
     }
 
     suspend fun getAll(): List<User> {
-//        return localDataSource.getAll()
         return remoteDataSource.getAll().onEach { localDataSource.put(it) }
     }
 

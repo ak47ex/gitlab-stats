@@ -7,7 +7,7 @@ import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.network.executeFor
 import com.suenara.gitlabstats.util.pagination
-import com.suenara.gitlabstats.util.paginationTotal
+import com.suenara.gitlabstats.util.paginationTotalOrNull
 import com.suenara.gitlabstats.util.queryList
 
 class MergeRequestRemoteSource(
@@ -24,6 +24,10 @@ class MergeRequestRemoteSource(
 
     suspend fun getApprovalStatus(projectId: Long, iid: Long): ApprovalStatus {
         return api.get("${baseUri(projectId)}/$iid/approvals").executeFor<ApprovalStatus>()
+    }
+
+    suspend fun getWithChanges(projectId: Long, iid: Long): MergeRequest {
+        return api.getMrChanges(projectId, iid).executeFor<MergeRequest>()
     }
 
     suspend fun getAll(projectId: Long, query: Query): List<MergeRequest> {
@@ -45,7 +49,7 @@ class MergeRequestRemoteSource(
         state: MergeRequest.State = MergeRequest.State.MERGED
     ): Long {
         return api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=${state.name.lowercase()}&per_page=1")
-            .execute().paginationTotal
+            .execute().paginationTotalOrNull ?: 0L
     }
 
     private fun Query.asString() = buildString {
@@ -62,6 +66,10 @@ class MergeRequestRemoteSource(
         approved?.let { append("&approved=${if (it) "yes" else "no"}") }
         orderBy?.let { append("&order=${it.attribute}")}
         ascendingSort?.let { append("&sort=${if (it) "asc" else "desc"}") }
+        createdAfter?.let { append("&created_after=$it") }
+        createdBefore?.let { append("&created_before=$it") }
+        mergedAfter?.let { append("&merged_after=$it") }
+        mergedBefore?.let { append("&merged_before=$it") }
     }
 
     data class Query(
@@ -72,7 +80,11 @@ class MergeRequestRemoteSource(
         val approvedById: Long? = null,
         val approved: Boolean? = null,
         val orderBy: OrderBy? = null,
-        val ascendingSort: Boolean? = null
+        val ascendingSort: Boolean? = null,
+        val createdAfter: String? = null,
+        val createdBefore: String? = null,
+        val mergedAfter: String? = null,
+        val mergedBefore: String? = null,
     ) {
 
         enum class OrderBy(val attribute: String) {

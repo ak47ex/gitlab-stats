@@ -4,7 +4,7 @@ import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
 
 class MergeRequestRepository(
-    private val remoteSource: MergeRequestRemoteSource
+    val remoteSource: MergeRequestRemoteSource
 ) {
 
     suspend fun getAll(projectId: Long): List<MergeRequest> {

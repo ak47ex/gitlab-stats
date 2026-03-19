@@ -37,15 +37,28 @@ internal suspend fun <T : Any> pagination(
     return query(1, perPage)
         .execute()
         .wrapApiError { response ->
-            val total = response.paginationTotal
-
             val items = mutableListOf<T>()
             response.readArrayTo(items, clazz)
-            val pagesLeft = ceil(total / perPage.toDouble()).toInt()
-            (2..pagesLeft).asFlow().concurrentMap { page ->
-                query(page, perPage).execute()
-            }.collect { response ->
-                response.readArrayTo(items, clazz)
+
+            // Try x-total header first (faster, parallel loading)
+            val total = response.paginationTotalOrNull
+            if (total != null) {
+                val pagesLeft = ceil(total / perPage.toDouble()).toInt()
+                (2..pagesLeft).asFlow().concurrentMap { page ->
+                    query(page, perPage).execute()
+                }.collect { resp ->
+                    resp.readArrayTo(items, clazz)
+                }
+            } else {
+                // Fallback: use x-next-page header (sequential loading)
+                var nextPage = response.nextPage
+                while (nextPage != null) {
+                    val resp = query(nextPage, perPage).execute()
+                    resp.wrapApiError { r ->
+                        r.readArrayTo(items, clazz)
+                        nextPage = r.nextPage
+                    }
+                }
             }
             items
         }
@@ -81,5 +94,8 @@ internal fun <T : Any> GitlabApi.Response.readArrayTo(destination: MutableList<T
 internal inline fun <reified T : Any> GitlabApi.Response.readArrayTo(destination: MutableList<T>) =
     readArrayTo(destination, T::class)
 
-internal val GitlabApi.Response.paginationTotal: Long
-    get() = headers()[PaginationHeader.TOTAL]!!.first().toLong()
+internal val GitlabApi.Response.paginationTotalOrNull: Long?
+    get() = headers()[PaginationHeader.TOTAL]?.firstOrNull()?.toLongOrNull()
+
+internal val GitlabApi.Response.nextPage: Int?
+    get() = headers()[PaginationHeader.NEXT_PAGE]?.firstOrNull()?.toIntOrNull()

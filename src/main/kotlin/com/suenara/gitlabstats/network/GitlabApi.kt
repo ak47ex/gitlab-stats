@@ -16,10 +16,10 @@ class GitlabApi(
     private val privateToken: String,
 ) {
 
-    private val client: HttpClient
-        get() = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(30))
-            .build()
+    private val client: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(30))
+        .version(HttpClient.Version.HTTP_2)
+        .build()
 
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
@@ -118,6 +118,52 @@ class GitlabApi(
 
     fun findProjects(query: String, page: Int, perPage: Int): Request {
         return HttpRequest.newBuilder(URI.create("$apiUrl/projects?search=$query&page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getMrNotes(projectId: Long, mergeRequestIid: Long, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/notes?page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getMrChanges(projectId: Long, mergeRequestIid: Long): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/changes"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getUserEvents(userId: Long, page: Int, perPage: Int, action: String? = null, targetType: String? = null, before: String? = null, after: String? = null): Request {
+        val queryParams = buildString {
+            append("page=$page&per_page=$perPage")
+            action?.let { append("&action=$it") }
+            targetType?.let { append("&target_type=$it") }
+            before?.let { append("&before=$it") }
+            after?.let { append("&after=$it") }
+        }
+        return HttpRequest.newBuilder(URI.create("$apiUrl/users/$userId/events?$queryParams"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
+    fun getProjectCommits(projectId: Long, page: Int, perPage: Int, refName: String? = null, since: String? = null, until: String? = null, withStats: Boolean = true): Request {
+        val queryParams = buildString {
+            append("page=$page&per_page=$perPage")
+            append("&with_stats=$withStats")
+            refName?.let { append("&ref_name=$it") }
+            since?.let { append("&since=$it") }
+            until?.let { append("&until=$it") }
+        }
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/repository/commits?$queryParams"))
             .GET()
             .header("Private-Token", privateToken)
             .build()

@@ -1,7 +1,6 @@
 package com.suenara.gitlabstats
 
-import com.suenara.gitlabstats.action.ActionController
-import com.suenara.gitlabstats.action.PrintReviewersAction
+import com.suenara.gitlabstats.action.*
 import com.suenara.gitlabstats.network.GitlabApi
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
@@ -26,6 +25,12 @@ suspend fun main(args: Array<String>) {
 //        register(PrintReviewersRetrospectivelyAction(useCaseFactory))
 //        register(CollectSummaryAction())
 //        register(CollectOpenMrsAction(useCaseFactory))
+        // New actions for extended statistics
+        register(CollectCommentsAction(useCaseFactory))
+        register(CollectMrStatsAction(useCaseFactory))
+        register(CollectUserEventsAction(useCaseFactory))
+        register(CollectCommitStatsAction(useCaseFactory))
+        register(GenerateUserStatsReportAction(useCaseFactory))
     }
 
     val json = File(arguments[ArgumentsParser.Argument.ACTIONS]!!).inputStream().let {

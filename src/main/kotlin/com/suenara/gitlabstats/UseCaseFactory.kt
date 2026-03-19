@@ -41,4 +41,67 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
             repositoryFactory.projectRepository,
             repositoryFactory.mergeRequestRepository
         )
+
+    // New use cases for extended statistics
+    val getCommentsStats: GetCommentsStats
+        get() = GetCommentsStats(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.noteRepository
+        )
+
+    val getMrStatsByAuthor: GetMrStatsByAuthor
+        get() = GetMrStatsByAuthor(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository.remoteSource
+        )
+
+    val getUserEvents: GetUserEvents
+        get() = GetUserEvents(
+            repositoryFactory.userRepository,
+            repositoryFactory.userEventRepository.remoteSource
+        )
+
+    val getCommitStats: GetCommitStats
+        get() = GetCommitStats(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.commitRepository.remoteSource
+        )
+
+    val getUser: suspend (String) -> com.suenara.gitlabstats.model.User
+        get() = { username -> repositoryFactory.userRepository.find(username).first() }
+
+    // Write to file use cases
+    val writeCommentStatsToFile: WriteCommentStatsToFile
+        get() = WriteCommentStatsToFile()
+
+    val writeMrStatsToFile: WriteMrStatsToFile
+        get() = WriteMrStatsToFile()
+
+    val writeUserEventsToFile: WriteUserEventsToFile
+        get() = WriteUserEventsToFile()
+
+    val writeCommitStatsToFile: WriteCommitStatsToFile
+        get() = WriteCommitStatsToFile()
+
+    // Full user stats
+    val getFullUserStats: GetFullUserStats
+        get() = GetFullUserStats(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.noteRepository
+        )
+
+    val generateUserStatsHtml: GenerateUserStatsHtml
+        get() = GenerateUserStatsHtml()
+
+    val writeFullStatsToFile: WriteFullStatsToFile
+        get() = WriteFullStatsToFile()
+
+    val findProject: suspend (String) -> List<com.suenara.gitlabstats.model.Project>
+        get() = { name -> repositoryFactory.projectRepository.find(name) }
 }

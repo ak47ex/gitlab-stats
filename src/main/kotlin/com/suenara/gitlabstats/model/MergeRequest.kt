@@ -56,6 +56,7 @@ data class MergeRequest(
     @SerialName("has_conflicts") val hasConflicts: Boolean,
     @SerialName("blocking_discussions_resolved") val blockingDiscussionsResolved: Boolean,
     @SerialName("approvals_before_merge") val approvalsBeforeMerge: Long?,
+    @SerialName("changes_count") val changesCount: Long? = null,
 ) {
     @Serializable()
     enum class State {
@@ -133,5 +134,8 @@ data class MergeRequest(
 
         @SerialName("policies_denied")
         POLICIES_DENIED, //The merge request contains denied policies.
+
+        @SerialName("conflict")
+        CONFLICT, //Merge request has conflicts.
     }
 }

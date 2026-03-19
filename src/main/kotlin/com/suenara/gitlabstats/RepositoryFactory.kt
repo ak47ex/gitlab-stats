@@ -1,12 +1,18 @@
 package com.suenara.gitlabstats
 
 import com.suenara.gitlabstats.network.GitlabApi
+import com.suenara.gitlabstats.repository.commit.CommitRemoteSource
+import com.suenara.gitlabstats.repository.commit.CommitRepository
+import com.suenara.gitlabstats.repository.event.UserEventRemoteSource
+import com.suenara.gitlabstats.repository.event.UserEventRepository
 import com.suenara.gitlabstats.repository.group.GroupDataMapper
 import com.suenara.gitlabstats.repository.group.GroupLocalSource
 import com.suenara.gitlabstats.repository.group.GroupRemoteSource
 import com.suenara.gitlabstats.repository.group.GroupRepository
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
+import com.suenara.gitlabstats.repository.note.NoteRemoteSource
+import com.suenara.gitlabstats.repository.note.NoteRepository
 import com.suenara.gitlabstats.repository.project.ProjectDataMapper
 import com.suenara.gitlabstats.repository.project.ProjectLocalSource
 import com.suenara.gitlabstats.repository.project.ProjectRemoteSource
@@ -42,5 +48,14 @@ class RepositoryFactory(private val api: GitlabApi) {
 
     val mergeRequestRepository: MergeRequestRepository
         get() = MergeRequestRepository(MergeRequestRemoteSource(api))
+
+    val noteRepository: NoteRepository
+        get() = NoteRepository(NoteRemoteSource(api))
+
+    val userEventRepository: UserEventRepository
+        get() = UserEventRepository(UserEventRemoteSource(api))
+
+    val commitRepository: CommitRepository
+        get() = CommitRepository(CommitRemoteSource(api))
 
 }
