@@ -65,26 +65,28 @@ class WriteMergeRequestsToFile() {
                                 cell {
                                     val line = if (mergeStatus != MergeRequest.MergeStatus.CAN_BE_MERGED) {
                                         mergeStatus.toString().redBold
-                                    } else if (blockingDiscussionsResolved) {
+                                    } else if (blockingDiscussionsResolved == true) {
                                         mergeStatus.toString().green.bold
                                     } else {
                                         mergeStatus.toString()
                                     }
                                     append(line)
                                 }
-                                cell { append(detailedMergeStatus.toString()) }
+                                cell { append(detailedMergeStatus ?: "unknown") }
                                 cell {
-                                    val line = if (hasConflicts) {
-                                        hasConflicts.toString().redBold
+                                    val hasConf = hasConflicts ?: false
+                                    val line = if (hasConf) {
+                                        hasConf.toString().redBold
                                     } else {
-                                        hasConflicts.toString()
+                                        hasConf.toString()
                                     }
                                     append(line) }
                                 cell {
-                                    val line = if (blockingDiscussionsResolved) {
-                                        blockingDiscussionsResolved.toString()
+                                    val resolved = blockingDiscussionsResolved ?: false
+                                    val line = if (resolved) {
+                                        resolved.toString()
                                     } else {
-                                        blockingDiscussionsResolved.toString().redBold
+                                        resolved.toString().redBold
                                     }
                                     append(line)
                                 }

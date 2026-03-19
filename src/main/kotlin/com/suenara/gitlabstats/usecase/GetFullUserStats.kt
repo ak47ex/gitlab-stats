@@ -15,7 +15,7 @@ import kotlin.math.roundToLong
 /**
  * Collects comprehensive user statistics including:
  * - MR stats (opened/merged/closed)
- * - Comments count
+ * - Comments count (given and received on own MRs)
  * - Approves count (only counted if author has comments in this MR OR changes <= 50 lines)
  * - Average MR lifetime (from creation to merge)
  * - Changed LOC (additions + deletions across all MRs)
@@ -25,6 +25,7 @@ class GetFullUserStats(
     private val projectRepository: ProjectRepository,
     private val mergeRequestRepository: MergeRequestRemoteSource,
     private val noteRepository: NoteRepository,
+    private val mrFilter: MrFilter = DefaultMrFilter()
 ) {
     private val isoFormatter = DateTimeFormatter.ISO_DATE_TIME
 
@@ -47,7 +48,12 @@ class GetFullUserStats(
             createdAfter = fromDate,
             createdBefore = toDate
         )
-        val mergeRequests = mergeRequestRepository.getAll(projectId, query)
+        val allMergeRequests = mergeRequestRepository.getAll(projectId, query)
+
+        // Apply filter to exclude cherry-pick and release MRs from merged stats
+        val mergeRequests = allMergeRequests.filterNot { mr ->
+            mr.state == MergeRequest.State.MERGED && mrFilter.shouldExclude(mr)
+        }
 
         // Collect MR stats by author and approvals by reviewer
         val statsByUser = mutableMapOf<Long, UserStatsBuilder>()
@@ -74,6 +80,7 @@ class GetFullUserStats(
         // Get comments for each MR and approvals
         // mrIid -> list of (userId, date) - who commented on this MR
         val mrCommentsByUser = mutableMapOf<Long, MutableSet<Long>>() // mrIid -> set of commenter user ids
+        val mrOwnerComments = mutableMapOf<Long, MutableMap<Long, Long>>() // mrIid -> (userId -> count) for owner's MR
         val smallMrThreshold = 50L
 
         mergedMRs.forEach { mr ->
@@ -87,6 +94,7 @@ class GetFullUserStats(
 
             val notes = noteRepository.getMrNotes(projectId, mr.iid, NoteRepository.Query())
             val commentersForMr = mutableSetOf<Long>()
+            val ownerCommentCounts = mutableMapOf<Long, Long>()
 
             notes.forEach { note ->
                 val noteDate = try {
@@ -121,6 +129,17 @@ class GetFullUserStats(
                     val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
                     commenterBuilder.comments++
 
+                    // Track comments on MR owner's MRs (for the commenter)
+                    // This counts comments made BY this user ON someone else's MR
+                    if (note.author.id != mr.author.id) {
+                        commenterBuilder.commentsOnOthersMr++
+                    }
+
+                    // Track comments received on own MR (for the MR author)
+                    if (note.author.id != mr.author.id) {
+                        ownerCommentCounts[note.author.id] = ownerCommentCounts.getOrDefault(note.author.id, 0L) + 1
+                    }
+
                     // Track daily activity
                     noteDate?.toLocalDate()?.let { date ->
                         commenterBuilder.dailyActivity[date] = commenterBuilder.dailyActivity.getOrDefault(date, 0) + 1
@@ -129,6 +148,7 @@ class GetFullUserStats(
             }
 
             mrCommentsByUser[mr.iid] = commentersForMr
+            mrOwnerComments[mr.iid] = ownerCommentCounts
 
             // Get approvals for this MR
             try {
@@ -141,9 +161,13 @@ class GetFullUserStats(
             }
 
             // Track changed LOC for MR author
-            mrWithChanges?.changesCount?.let { changes ->
+            mrWithChanges?.let { mrChanges ->
                 val authorBuilder = statsByUser.getOrPut(mr.author.id) { UserStatsBuilder(mr.author.id) }
-                authorBuilder.changedLoc += changes
+                mrChanges.changesCount?.let { changes ->
+                    authorBuilder.changedLoc += changes
+                }
+                // Try to get additions/deletions if available
+                // Note: GitLab API may not provide this directly, changesCount is total
             }
         }
 
@@ -177,7 +201,7 @@ class GetFullUserStats(
             }
         }
 
-        // Track MR activity dates, lifetime, and changed LOC
+        // Track MR activity dates, lifetime
         mergeRequests.forEach { mr ->
             val authorBuilder = statsByUser.getOrPut(mr.author.id) { UserStatsBuilder(mr.author.id) }
 
@@ -205,6 +229,11 @@ class GetFullUserStats(
                     }
                 } catch (e: Exception) { }
             }
+
+            // Track comments received on this MR (for author)
+            mrOwnerComments[mr.iid]?.values?.sum()?.let { totalComments ->
+                authorBuilder.commentsReceivedOnMr += totalComments
+            }
         }
 
         return statsByUser.map { (userId, builder) ->
@@ -219,6 +248,8 @@ class GetFullUserStats(
                 mrMerged = builder.merged.toLong(),
                 mrClosed = builder.closed.toLong(),
                 comments = builder.comments.toLong(),
+                commentsOnOthersMr = builder.commentsOnOthersMr.toLong(),
+                commentsReceivedOnMr = builder.commentsReceivedOnMr,
                 approves = builder.approves.toLong(),
                 avgMrLifetimeHours = if (builder.mrLifetimes.isNotEmpty()) {
                     builder.mrLifetimes.average().roundToLong()
@@ -235,16 +266,19 @@ class GetFullUserStats(
         val mrMerged: Long,
         val mrClosed: Long,
         val comments: Long,
+        val commentsOnOthersMr: Long,
+        val commentsReceivedOnMr: Long,
         val approves: Long,
         val avgMrLifetimeHours: Long,
         val changedLoc: Long,
         val dailyActivity: Map<LocalDate, Int>
     ) {
         val mrTotal: Long get() = mrOpened + mrMerged + mrClosed
-        // Score: merged MRs + comments + approves - penalty for long MR lifetime
+        // Score: merged MRs + comments + approves - commentsReceivedOnMr (penalty) - lifetime penalty
         // Penalty: for every 24 hours above 48, subtract 1 point
+        // Also penalize for many comments on own MRs (indicates code quality issues)
         private val lifetimePenalty: Long get() = maxOf(0, (avgMrLifetimeHours - 48) / 24)
-        val score: Long get() = mrMerged + comments + approves - lifetimePenalty
+        val score: Long get() = mrMerged + comments + approves - lifetimePenalty - (commentsReceivedOnMr / 10)
     }
 
     private class UserStatsBuilder(val userId: Long) {
@@ -252,6 +286,8 @@ class GetFullUserStats(
         var merged: Int = 0
         var closed: Int = 0
         var comments: Int = 0
+        var commentsOnOthersMr: Long = 0
+        var commentsReceivedOnMr: Long = 0
         var approves: Int = 0
         var changedLoc: Long = 0
         val mrLifetimes: MutableList<Long> = mutableListOf()

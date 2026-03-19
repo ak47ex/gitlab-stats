@@ -23,7 +23,7 @@ class WriteFullStatsToFile {
                 val avgLifetimeDays = if (stat.avgMrLifetimeHours > 0) {
                     String.format(Locale.US, "%.1f", stat.avgMrLifetimeHours / 24.0)
                 } else "-"
-                writer.appendLine("${index + 1},${escapeCsv(stat.user.name)},${escapeCsv(stat.user.username)},${stat.mrOpened},${stat.mrMerged},${stat.mrClosed},${stat.mrTotal},${stat.comments},${stat.approves},${stat.changedLoc},$avgLifetimeDays,${stat.score}")
+                writer.appendLine("${index + 1},${escapeCsv(stat.user.name)},${escapeCsv(stat.user.username)},${stat.mrOpened},${stat.mrMerged},${stat.mrClosed},${stat.mrTotal},${stat.comments},${stat.commentsOnOthersMr},${stat.commentsReceivedOnMr},${stat.approves},${stat.changedLoc},$avgLifetimeDays,${stat.score}")
             }
         }
     }
@@ -37,6 +37,6 @@ class WriteFullStatsToFile {
     }
 
     companion object {
-        private const val HEADER = "position,name,username,mr_opened,mr_merged,mr_closed,mr_total,comments,approves,changed_loc,avg_lifetime_days,score"
+        private const val HEADER = "position,name,username,mr_opened,mr_merged,mr_closed,mr_total,comments,comments_on_others,comments_received,approves,changed_loc,avg_lifetime_days,score"
     }
 }
