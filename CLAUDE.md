@@ -1,0 +1,181 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working in this repository.
+
+# GitLab Stats
+
+CLI-утилита на Kotlin для сбора статистики из GitLab API. Позволяет получать информацию о ревьюверах, merge requests и генерировать отчеты в CSV и HTML форматах.
+
+## Сборка и запуск
+
+```bash
+# Сборка fat JAR (создает build/libs/gitlab-stats-1.0-SNAPSHOT.jar)
+./gradlew build
+
+# Запуск
+java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar --url=<gitlab-url> --token=<private-token> --actions=<path-to-actions.json>
+
+# Запуск напрямую через Gradle (для разработки)
+./gradlew run --args="--url=<gitlab-url> --token=<private-token> --actions=<path-to-actions.json>"
+```
+
+### Аргументы командной строки
+
+| Аргумент | Сокращение | Описание |
+|----------|------------|----------|
+| `--url` | `-u` | URL GitLab инстанса (обязательно) |
+| `--token` | `-t` | Private token для авторизации (обязательно) |
+| `--actions` | `-a` | Путь к JSON файлу с описанием действий (обязательно) |
+| `--project_id` | `-pid` | ID проекта |
+| `--group_id` | `-gid` | ID группы |
+
+## Архитектура
+
+Проект следует принципам Clean Architecture с тремя основными слоями:
+
+```
+src/main/kotlin/com/suenara/gitlabstats/
+├── Main.kt                    # Точка входа, регистрация actions
+├── RepositoryFactory.kt       # Фабрика репозиториев
+├── UseCaseFactory.kt          # Фабрика use cases
+├── action/                    # Actions - исполняемые действия
+│   ├── Action.kt              # Интерфейс действия
+│   └── ActionController.kt    # Регистрация и параллельный запуск действий
+├── usecase/                   # Use Cases - бизнес-логика
+├── repository/                # Repositories - работа с данными
+│   ├── user/                  # UserRepository (local + remote)
+│   ├── project/               # ProjectRepository
+│   ├── group/                 # GroupRepository
+│   ├── mergerequest/          # MergeRequestRepository
+│   ├── note/                  # NoteRepository (комментарии MR)
+│   ├── event/                 # UserEventRepository
+│   └── commit/                # CommitRepository
+├── model/                     # Domain models (User, MergeRequest, Note, etc.)
+├── network/                   # GitlabApi - HTTP клиент для GitLab REST API v4
+├── storage/                   # ObjectBox entities (UserData, ProjectData, GroupData)
+└── util/                      # Утилиты
+```
+
+### Ключевые компоненты
+
+- **Action** - интерфейс с методом `suspend fun run(declaration: JsonObject)`. Действия регистрируются в `ActionController` в `Main.kt` и запускаются параллельно из JSON конфигурации. Для добавления нового action: создать класс, реализующий `Action`, и зарегистрировать его в `ActionController` в `Main.kt`.
+- **GitlabApi** - HTTP клиент для GitLab REST API v4. Возвращает `Request` объекты с автоматическим retry (3 попытки). Поддерживает пагинацию через утилиты в `ApiUtils.kt`.
+- **Repository** - паттерн Repository с разделением на `LocalSource` (ObjectBox кэширование) и `RemoteSource` (API). Не все репозитории имеют локальный источник (например, MergeRequestRepository - только remote).
+- **ObjectBox** - NoSQL база данных для кэширования пользователей, проектов и групп. Инициализация через `Box` object. Данные хранятся в директории `gitlab-db/`.
+- **UseCase** - бизнес-логика, создаваемая через `UseCaseFactory`. Каждый UseCase работает с одним или несколькими Repository.
+
+### Зависимости между слоями
+
+```
+Main.kt
+  └── ActionController (регистрирует Actions)
+        └── Action (использует UseCaseFactory)
+              └── UseCase (использует RepositoryFactory)
+                    └── Repository (использует LocalSource + RemoteSource)
+                          └── GitlabApi
+```
+
+## Система Actions
+
+Действия описываются в JSON файле (массив) и выполняются параллельно через `concurrentMap`.
+
+### Доступные Actions
+
+#### print_reviewers
+Статистика по аппрувам ревьюверов.
+```json
+{
+  "action": "print_reviewers",
+  "project": "project-name" | 123,
+  "group": "group-name" | ["group1", "group2"] | 5,
+  "users": ["username"] | "username" | 384,
+  "output": "filename-prefix"
+}
+```
+
+#### generate_user_stats_report
+Комплексный отчет по пользователям в HTML + CSV.
+```json
+{
+  "action": "generate_user_stats_report",
+  "project": "project-name" | 123,
+  "from_date": "2024-03-01",
+  "to_date": "2024-03-31",
+  "output": "report-filename"
+}
+```
+
+#### collect_comments_action
+Статистика комментариев к MR.
+```json
+{
+  "action": "collect_comments_action",
+  "project": "project-name",
+  "users": ["user1", "user2"],
+  "output": "comments-stats"
+}
+```
+
+#### collect_mr_stats_action
+Статистика merge requests по авторам.
+```json
+{
+  "action": "collect_mr_stats_action",
+  "project": "project-name",
+  "users": ["user1"],
+  "output": "mr-stats"
+}
+```
+
+#### collect_user_events_action
+События пользователей (pushes, merges, etc.).
+```json
+{
+  "action": "collect_user_events_action",
+  "users": ["user1"],
+  "output": "events"
+}
+```
+
+#### collect_commit_stats_action
+Статистика коммитов.
+```json
+{
+  "action": "collect_commit_stats_action",
+  "project": "project-name",
+  "users": ["user1"],
+  "output": "commit-stats"
+}
+```
+
+## Выходные данные
+
+- **reviewers/** - CSV файлы со статистикой ревьюверов
+- **merge_requests/** - CSV файлы с информацией о merge requests
+- **reports/** - HTML отчеты и CSV файлы полной статистики
+- **gitlab-db/** - локальный кэш ObjectBox (пользователи, проекты, группы)
+
+## Добавление нового Action
+
+1. Создать класс в `action/`, реализующий интерфейс `Action`:
+   ```kotlin
+   class MyNewAction(private val useCaseFactory: UseCaseFactory) : Action {
+       override val name: String = "my_new_action"
+       override suspend fun run(declaration: JsonObject) { ... }
+   }
+   ```
+2. Зарегистрировать action в `ActionController` в `Main.kt`:
+   ```kotlin
+   actionController.register(MyNewAction(useCaseFactory))
+   ```
+3. Для новых UseCase - добавить метод в `UseCaseFactory.kt`
+4. Для новых Repository - добавить создание в `RepositoryFactory.kt`
+
+## Зависимости
+
+- Kotlin 2.3.20 + JVM 17
+- kotlinx-serialization-json 1.10.0 - JSON сериализация
+- kotlinx-coroutines-core 1.10.2 - асинхронность
+- ObjectBox 5.3.0 - локальное хранилище
+- Gradle 8.12
+- Java HttpClient - HTTP запросы

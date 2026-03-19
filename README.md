@@ -5,7 +5,7 @@ CLI-утилита на Kotlin для сбора статистики из GitLa
 ## Требования
 
 - JVM 17+
-- Kotlin 1.9.23
+- Kotlin 2.3.20
 
 ## Сборка
 
@@ -205,8 +205,8 @@ position,position change,reviewed,reviewed change,username,name
 
 ## Зависимости
 
-- Kotlin 1.9.23 + JVM 17
-- kotlinx-serialization-json 1.5.0
-- kotlinx-coroutines-core 1.7.0-Beta
-- ObjectBox 3.5.1
+- Kotlin 2.3.20 + JVM 17
+- kotlinx-serialization-json 1.10.0
+- kotlinx-coroutines-core 1.10.2
+- ObjectBox 5.3.0
 - Java HttpClient

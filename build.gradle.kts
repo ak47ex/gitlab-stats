@@ -1,12 +1,12 @@
 buildscript {
-    val objectboxVersion by extra("3.5.1")
+    val objectboxVersion by extra("5.3.0")
 }
 
 plugins {
-    kotlin("jvm") version "1.9.23"
-    kotlin("plugin.serialization") version "1.9.23"
+    kotlin("jvm") version "2.3.20"
+    kotlin("plugin.serialization") version "2.3.20"
     application
-    id("io.objectbox") version "3.5.1"
+    id("io.objectbox") version "5.3.0"
 }
 
 group = "com.suenara"
@@ -22,8 +22,8 @@ repositories {
 
 val objectboxVersion: String by rootProject.extra
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.5.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.0-Beta")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
 
     implementation("io.objectbox:objectbox-java:$objectboxVersion")
 
