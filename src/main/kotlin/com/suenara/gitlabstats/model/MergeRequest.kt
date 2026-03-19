@@ -60,6 +60,7 @@ data class MergeRequest(
     @SerialName("blocking_discussions_resolved") val blockingDiscussionsResolved: Boolean?,
     @SerialName("approvals_before_merge") val approvalsBeforeMerge: Long?,
     @SerialName("changes_count") val changesCount: Long? = null,
+    val changes: List<MrChange>? = null,
 ) {
     @Serializable
     data class Milestone(
@@ -116,7 +117,7 @@ data class MergeRequest(
         BLOCKED_STATUS, //Blocked by another merge request.
 
         @SerialName("broken_status")
-        BROKEN_STATUS, //Can’t merge into the target branch due to a potential conflict.
+        BROKEN_STATUS, //Can't merge into the target branch due to a potential conflict.
 
         @SerialName("checking")
         CHECKING, //Git is testing if a valid merge is possible.
@@ -134,7 +135,7 @@ data class MergeRequest(
         DISCUSSIONS_NOT_RESOLVED, //All discussions must be resolved before merge.
 
         @SerialName("draft_status")
-        DRAFT_STATUS, //Can’t merge because the merge request is a draft.
+        DRAFT_STATUS, //Can't merge because the merge request is a draft.
 
         @SerialName("external_status_checks")
         EXTERNAL_STATUS_CHECKS, //All status checks must pass before merge.
@@ -153,5 +154,38 @@ data class MergeRequest(
 
         @SerialName("conflict")
         CONFLICT, //Merge request has conflicts.
+    }
+}
+
+/**
+ * Single file change in merge request.
+ */
+@Serializable
+data class MrChange(
+    @SerialName("old_path") val oldPath: String,
+    @SerialName("new_path") val newPath: String,
+    val diff: String? = null,
+    @SerialName("new_file") val newFile: Boolean = false,
+    @SerialName("renamed_file") val renamedFile: Boolean = false,
+    @SerialName("deleted_file") val deletedFile: Boolean = false,
+) {
+    /**
+     * Parse diff and count additions/deletions.
+     * Returns Pair(additions, deletions)
+     */
+    fun countLines(): Pair<Long, Long> {
+        if (diff.isNullOrBlank()) return Pair(0L, 0L)
+
+        var additions = 0L
+        var deletions = 0L
+
+        diff.lines().forEach { line ->
+            when {
+                line.startsWith("+") && !line.startsWith("++") -> additions++
+                line.startsWith("-") && !line.startsWith("--") -> deletions++
+            }
+        }
+
+        return Pair(additions, deletions)
     }
 }

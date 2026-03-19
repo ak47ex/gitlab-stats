@@ -3,6 +3,8 @@ package com.suenara.gitlabstats
 import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.repository.commit.CommitRemoteSource
 import com.suenara.gitlabstats.repository.commit.CommitRepository
+import com.suenara.gitlabstats.repository.discussion.DiscussionRemoteSource
+import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.event.UserEventRemoteSource
 import com.suenara.gitlabstats.repository.event.UserEventRepository
 import com.suenara.gitlabstats.repository.group.GroupDataMapper
@@ -57,5 +59,8 @@ class RepositoryFactory(private val api: GitlabApi) {
 
     val commitRepository: CommitRepository
         get() = CommitRepository(CommitRemoteSource(api))
+
+    val discussionRepository: DiscussionRepository
+        get() = DiscussionRepository(DiscussionRemoteSource(api))
 
 }

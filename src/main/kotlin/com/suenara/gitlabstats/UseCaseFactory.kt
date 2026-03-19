@@ -93,8 +93,18 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
             repositoryFactory.mergeRequestRepository.remoteSource,
-            repositoryFactory.noteRepository
+            repositoryFactory.discussionRepository
         )
+
+    fun getFullUserStats(userFilter: UserFilter): GetFullUserStats {
+        return GetFullUserStats(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.discussionRepository,
+            userFilter = userFilter
+        )
+    }
 
     val generateUserStatsHtml: GenerateUserStatsHtml
         get() = GenerateUserStatsHtml()

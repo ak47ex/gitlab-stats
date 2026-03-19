@@ -1,9 +1,10 @@
 package com.suenara.gitlabstats.usecase
 
+import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.model.User
+import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
-import com.suenara.gitlabstats.repository.note.NoteRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
 import java.time.Duration
@@ -15,17 +16,20 @@ import kotlin.math.roundToLong
 /**
  * Collects comprehensive user statistics including:
  * - MR stats (opened/merged/closed)
- * - Comments count (given and received on own MRs)
- * - Approves count (only counted if author has comments in this MR OR changes <= 50 lines)
+ * - Threads count (discussions created on others' MRs)
+ * - Comments count (total comments, kept for reference)
+ * - Approves count (only counted if author has threads in this MR OR changes <= 50 files)
  * - Average MR lifetime (from creation to merge)
- * - Changed LOC (additions + deletions across all MRs)
+ * - Files changed count (changesCount from GitLab API)
+ * - LOC changed (parsed from diff - additions + deletions)
  */
 class GetFullUserStats(
     private val userRepository: UserRepository,
     private val projectRepository: ProjectRepository,
     private val mergeRequestRepository: MergeRequestRemoteSource,
-    private val noteRepository: NoteRepository,
-    private val mrFilter: MrFilter = DefaultMrFilter()
+    private val discussionRepository: DiscussionRepository,
+    private val mrFilter: MrFilter = DefaultMrFilter(),
+    private val userFilter: UserFilter = BotUserFilter()
 ) {
     private val isoFormatter = DateTimeFormatter.ISO_DATE_TIME
 
@@ -43,23 +47,31 @@ class GetFullUserStats(
         fromDate: String? = null,
         toDate: String? = null
     ): Collection<UserFullStats> {
+        L.info("Fetching merge requests...")
         val query = MergeRequestRemoteSource.Query(
             state = MergeRequest.State.ALL,
             createdAfter = fromDate,
             createdBefore = toDate
         )
         val allMergeRequests = mergeRequestRepository.getAll(projectId, query)
+        L.info("Found ${allMergeRequests.size} merge requests")
 
         // Apply filter to exclude cherry-pick and release MRs from merged stats
         val mergeRequests = allMergeRequests.filterNot { mr ->
             mr.state == MergeRequest.State.MERGED && mrFilter.shouldExclude(mr)
         }
+        L.info("After filtering: ${mergeRequests.size} merge requests")
 
         // Collect MR stats by author and approvals by reviewer
         val statsByUser = mutableMapOf<Long, UserStatsBuilder>()
         val mrApprovals = mutableMapOf<Long, MutableList<Long>>() // mrIid -> list of approver ids
 
         mergeRequests.forEach { mr ->
+            // Skip stats for filtered users (bots)
+            if (userFilter.shouldExclude(mr.author)) {
+                return@forEach
+            }
+
             // Author stats
             val authorId = mr.author.id
             val authorBuilder = statsByUser.getOrPut(authorId) { UserStatsBuilder(authorId) }
@@ -76,15 +88,20 @@ class GetFullUserStats(
 
         // Get approvals for each MR (only merged ones have meaningful approvals)
         val mergedMRs = mergeRequests.filter { it.state == MergeRequest.State.MERGED }
+        L.info("Processing ${mergedMRs.size} merged MRs...")
 
-        // Get comments for each MR and approvals
-        // mrIid -> list of (userId, date) - who commented on this MR
-        val mrCommentsByUser = mutableMapOf<Long, MutableSet<Long>>() // mrIid -> set of commenter user ids
-        val mrOwnerComments = mutableMapOf<Long, MutableMap<Long, Long>>() // mrIid -> (userId -> count) for owner's MR
+        // Get discussions (threads) for each MR
+        // mrIid -> set of user ids who created threads on this MR
+        val mrThreadAuthors = mutableMapOf<Long, MutableSet<Long>>()
+        // mrIid -> map of (threadAuthorId -> count) for threads received on MR author's MR
+        val mrThreadsReceived = mutableMapOf<Long, MutableMap<Long, Long>>()
         val smallMrThreshold = 50L
 
-        mergedMRs.forEach { mr ->
-            // Get MR with changes count
+        mergedMRs.forEachIndexed { index, mr ->
+            if (index % 10 == 0) {
+                L.info("Processing MR ${index + 1}/${mergedMRs.size}...")
+            }
+            // Get MR with changes (including diff for LOC calculation)
             var mrWithChanges: MergeRequest? = null
             try {
                 mrWithChanges = mergeRequestRepository.getWithChanges(projectId, mr.iid)
@@ -92,63 +109,86 @@ class GetFullUserStats(
                 // Changes may not be available
             }
 
-            val notes = noteRepository.getMrNotes(projectId, mr.iid, NoteRepository.Query())
-            val commentersForMr = mutableSetOf<Long>()
-            val ownerCommentCounts = mutableMapOf<Long, Long>()
+            // Get discussions (threads) for this MR
+            val discussions = try {
+                discussionRepository.getMrDiscussions(projectId, mr.iid)
+            } catch (e: Exception) {
+                emptyList()
+            }
 
-            notes.forEach { note ->
-                val noteDate = try {
-                    LocalDateTime.parse(note.createdAt, isoFormatter)
+            val threadAuthorsForMr = mutableSetOf<Long>()
+            val threadsReceivedCount = mutableMapOf<Long, Long>()
+
+            discussions.forEach { discussion ->
+                // Skip individual notes (single comments, not threads)
+                if (discussion.individualNote) {
+                    return@forEach
+                }
+
+                // Get the first note (thread starter)
+                val firstNote = discussion.notes.firstOrNull() ?: return@forEach
+
+                // Skip system notes and filtered users (bots)
+                if (firstNote.system || userFilter.shouldExclude(firstNote.author)) {
+                    return@forEach
+                }
+
+                val threadAuthorId = firstNote.author.id
+                val threadDate = try {
+                    LocalDateTime.parse(firstNote.createdAt, isoFormatter)
                 } catch (e: Exception) {
                     null
                 }
 
                 // Filter by date if specified
                 val inDateRange = when {
-                    fromDate != null && toDate != null && noteDate != null -> {
+                    fromDate != null && toDate != null && threadDate != null -> {
                         val from = LocalDate.parse(fromDate)
                         val to = LocalDate.parse(toDate)
-                        val noteLocalDate = noteDate.toLocalDate()
-                        !noteLocalDate.isBefore(from) && !noteLocalDate.isAfter(to)
+                        val threadLocalDate = threadDate.toLocalDate()
+                        !threadLocalDate.isBefore(from) && !threadLocalDate.isAfter(to)
                     }
-                    fromDate != null && noteDate != null -> {
+                    fromDate != null && threadDate != null -> {
                         val from = LocalDate.parse(fromDate)
-                        !noteDate.toLocalDate().isBefore(from)
+                        !threadDate.toLocalDate().isBefore(from)
                     }
-                    toDate != null && noteDate != null -> {
+                    toDate != null && threadDate != null -> {
                         val to = LocalDate.parse(toDate)
-                        !noteDate.toLocalDate().isAfter(to)
+                        !threadDate.toLocalDate().isAfter(to)
                     }
                     else -> true
                 }
 
                 if (inDateRange) {
-                    commentersForMr.add(note.author.id)
+                    threadAuthorsForMr.add(threadAuthorId)
 
-                    // Track comment activity
-                    val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
-                    commenterBuilder.comments++
+                    // Track thread activity for the thread author
+                    val threadAuthorBuilder = statsByUser.getOrPut(threadAuthorId) { UserStatsBuilder(threadAuthorId) }
+                    threadAuthorBuilder.threads++
 
-                    // Track comments on MR owner's MRs (for the commenter)
-                    // This counts comments made BY this user ON someone else's MR
-                    if (note.author.id != mr.author.id) {
-                        commenterBuilder.commentsOnOthersMr++
+                    // Count all notes in this discussion as comments
+                    discussion.notes.forEach { note ->
+                        if (!note.system && !userFilter.shouldExclude(note.author)) {
+                            val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
+                            commenterBuilder.comments++
+                        }
                     }
 
-                    // Track comments received on own MR (for the MR author)
-                    if (note.author.id != mr.author.id) {
-                        ownerCommentCounts[note.author.id] = ownerCommentCounts.getOrDefault(note.author.id, 0L) + 1
+                    // Track threads on others' MRs (for the thread author)
+                    if (threadAuthorId != mr.author.id) {
+                        threadAuthorBuilder.threadsOnOthersMr++
+                        threadsReceivedCount[threadAuthorId] = threadsReceivedCount.getOrDefault(threadAuthorId, 0L) + 1
                     }
 
                     // Track daily activity
-                    noteDate?.toLocalDate()?.let { date ->
-                        commenterBuilder.dailyActivity[date] = commenterBuilder.dailyActivity.getOrDefault(date, 0) + 1
+                    threadDate?.toLocalDate()?.let { date ->
+                        threadAuthorBuilder.dailyActivity[date] = threadAuthorBuilder.dailyActivity.getOrDefault(date, 0) + 1
                     }
                 }
             }
 
-            mrCommentsByUser[mr.iid] = commentersForMr
-            mrOwnerComments[mr.iid] = ownerCommentCounts
+            mrThreadAuthors[mr.iid] = threadAuthorsForMr
+            mrThreadsReceived[mr.iid] = threadsReceivedCount
 
             // Get approvals for this MR
             try {
@@ -160,19 +200,26 @@ class GetFullUserStats(
                 // Approval status may not be available for some MRs
             }
 
-            // Track changed LOC for MR author
+            // Track files changed and LOC for MR author (parse from diff)
             mrWithChanges?.let { mrChanges ->
                 val authorBuilder = statsByUser.getOrPut(mr.author.id) { UserStatsBuilder(mr.author.id) }
+
+                // Files changed
                 mrChanges.changesCount?.let { changes ->
-                    authorBuilder.changedLoc += changes
+                    authorBuilder.filesChanged += changes
                 }
-                // Try to get additions/deletions if available
-                // Note: GitLab API may not provide this directly, changesCount is total
+
+                // Parse LOC from diff
+                mrChanges.changes?.forEach { change ->
+                    val (additions, deletions) = change.countLines()
+                    authorBuilder.locAdded += additions
+                    authorBuilder.locDeleted += deletions
+                }
             }
         }
+        L.info("Finished processing merged MRs")
 
-        // Process approvals - only count if THIS author has comments in MR OR MR is small (changes <= 50)
-        // Store MR changes for lookup
+        // Process approvals - only count if THIS author has threads in MR OR MR is small (changes <= 50)
         val mrChangesCache = mutableMapOf<Long, Long>()
 
         mrApprovals.forEach { (mrIid, approverIds) ->
@@ -186,22 +233,22 @@ class GetFullUserStats(
                 }
             }
             val isSmallMr = changesCount in 1..smallMrThreshold
-            val commenters = mrCommentsByUser[mrIid] ?: emptySet()
+            val threadAuthors = mrThreadAuthors[mrIid] ?: emptySet()
 
             approverIds.forEach { approverId ->
                 // Only count approval if:
-                // 1. This approver has commented on this MR, OR
+                // 1. This approver has created threads on this MR, OR
                 // 2. The MR is small (changes <= 50)
-                val hasCommentedInMr = approverId in commenters
+                val hasThreadsInMr = approverId in threadAuthors
 
-                if (isSmallMr || hasCommentedInMr) {
+                if (isSmallMr || hasThreadsInMr) {
                     val builder = statsByUser.getOrPut(approverId) { UserStatsBuilder(approverId) }
                     builder.approves++
                 }
             }
         }
 
-        // Track MR activity dates, lifetime
+        // Track MR activity dates, lifetime, and threads received
         mergeRequests.forEach { mr ->
             val authorBuilder = statsByUser.getOrPut(mr.author.id) { UserStatsBuilder(mr.author.id) }
 
@@ -230,9 +277,9 @@ class GetFullUserStats(
                 } catch (e: Exception) { }
             }
 
-            // Track comments received on this MR (for author)
-            mrOwnerComments[mr.iid]?.values?.sum()?.let { totalComments ->
-                authorBuilder.commentsReceivedOnMr += totalComments
+            // Track threads received on this MR (for author)
+            mrThreadsReceived[mr.iid]?.values?.sum()?.let { totalThreads ->
+                authorBuilder.threadsReceivedOnMr += totalThreads
             }
         }
 
@@ -247,17 +294,22 @@ class GetFullUserStats(
                 mrOpened = builder.opened.toLong(),
                 mrMerged = builder.merged.toLong(),
                 mrClosed = builder.closed.toLong(),
+                threads = builder.threads.toLong(),
+                threadsOnOthersMr = builder.threadsOnOthersMr.toLong(),
+                threadsReceivedOnMr = builder.threadsReceivedOnMr,
                 comments = builder.comments.toLong(),
-                commentsOnOthersMr = builder.commentsOnOthersMr.toLong(),
-                commentsReceivedOnMr = builder.commentsReceivedOnMr,
                 approves = builder.approves.toLong(),
                 avgMrLifetimeHours = if (builder.mrLifetimes.isNotEmpty()) {
                     builder.mrLifetimes.average().roundToLong()
                 } else 0L,
-                changedLoc = builder.changedLoc,
+                filesChanged = builder.filesChanged,
+                locAdded = builder.locAdded,
+                locDeleted = builder.locDeleted,
                 dailyActivity = builder.dailyActivity.toMap()
             )
-        }.sortedByDescending { it.score }
+        }
+            .filterNot { userFilter.shouldExclude(it.user) }  // Exclude bots from final output
+            .sortedByDescending { it.score }
     }
 
     data class UserFullStats(
@@ -265,31 +317,53 @@ class GetFullUserStats(
         val mrOpened: Long,
         val mrMerged: Long,
         val mrClosed: Long,
-        val comments: Long,
-        val commentsOnOthersMr: Long,
-        val commentsReceivedOnMr: Long,
+        val threads: Long,              // Total threads created
+        val threadsOnOthersMr: Long,    // Threads created on others' MRs
+        val threadsReceivedOnMr: Long,  // Threads received on own MRs
+        val comments: Long,             // Total comments (all notes in discussions)
         val approves: Long,
         val avgMrLifetimeHours: Long,
-        val changedLoc: Long,
+        val filesChanged: Long,         // Number of files changed
+        val locAdded: Long,             // Lines added (from diff)
+        val locDeleted: Long,           // Lines deleted (from diff)
         val dailyActivity: Map<LocalDate, Int>
     ) {
         val mrTotal: Long get() = mrOpened + mrMerged + mrClosed
-        // Score: merged MRs + comments + approves - commentsReceivedOnMr (penalty) - lifetime penalty
+        val locTotal: Long get() = locAdded + locDeleted
+
+        // Quality: ratio of LOC to threads received (higher = better code quality)
+        // Formula: 100 - (threadsReceived * sensitivity / locTotal * 100)
+        // Sensitivity 10 means: 1 thread per 10 LOC = 0% quality
+        // Sensitivity 50 means: 1 thread per 50 LOC = 0% quality (more forgiving)
+        // Using sensitivity 30 as baseline
+        val qualityScore: Double get() {
+            if (locTotal == 0L) return if (threadsReceivedOnMr == 0L) 100.0 else 0.0
+            if (threadsReceivedOnMr == 0L) return 100.0
+            val sensitivity = 30.0 // 1 thread per 30 LOC = 0% quality
+            val ratio = threadsReceivedOnMr.toDouble() * sensitivity / locTotal.toDouble()
+            return (100.0 - ratio * 100.0).coerceIn(0.0, 100.0)
+        }
+
+        // Score: merged MRs + threads + approves + quality bonus - lifetime penalty
+        // Quality bonus: qualityScore / 10 (so 100% quality = +10, 50% = +5, etc.)
         // Penalty: for every 24 hours above 48, subtract 1 point
-        // Also penalize for many comments on own MRs (indicates code quality issues)
         private val lifetimePenalty: Long get() = maxOf(0, (avgMrLifetimeHours - 48) / 24)
-        val score: Long get() = mrMerged + comments + approves - lifetimePenalty - (commentsReceivedOnMr / 10)
+        val qualityBonus: Long get() = (qualityScore / 10).toLong()
+        val score: Long get() = mrMerged + threads + approves + qualityBonus - lifetimePenalty
     }
 
     private class UserStatsBuilder(val userId: Long) {
         var opened: Int = 0
         var merged: Int = 0
         var closed: Int = 0
+        var threads: Int = 0
+        var threadsOnOthersMr: Long = 0
+        var threadsReceivedOnMr: Long = 0
         var comments: Int = 0
-        var commentsOnOthersMr: Long = 0
-        var commentsReceivedOnMr: Long = 0
         var approves: Int = 0
-        var changedLoc: Long = 0
+        var filesChanged: Long = 0
+        var locAdded: Long = 0
+        var locDeleted: Long = 0
         val mrLifetimes: MutableList<Long> = mutableListOf()
         val dailyActivity: MutableMap<LocalDate, Int> = mutableMapOf()
     }

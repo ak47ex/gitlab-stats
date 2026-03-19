@@ -140,6 +140,14 @@ class GitlabApi(
             .let { RequestImpl(this, it) }
     }
 
+    fun getMrDiscussions(projectId: Long, mergeRequestIid: Long, page: Int, perPage: Int): Request {
+        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/discussions?page=$page&per_page=$perPage"))
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+            .let { RequestImpl(this, it) }
+    }
+
     fun getUserEvents(userId: Long, page: Int, perPage: Int, action: String? = null, targetType: String? = null, before: String? = null, after: String? = null): Request {
         val queryParams = buildString {
             append("page=$page&per_page=$perPage")

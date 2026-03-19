@@ -202,20 +202,27 @@ class GenerateUserStatsHtml {
         }
         .metrics {
             display: grid;
-            grid-template-columns: repeat(8, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 5px;
             margin-bottom: 15px;
         }
         .metric {
             text-align: center;
-            padding: 8px 3px;
+            padding: 8px 4px;
             background: rgba(255,255,255,0.03);
             border-radius: 8px;
             cursor: help;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            min-height: 55px;
         }
-        .metric-value { font-size: 14px; font-weight: bold; color: #4fc3f7; }
-        .metric-label { font-size: 8px; color: #888; margin-top: 3px; }
+        .metric-value { font-size: 14px; font-weight: bold; color: #4fc3f7; flex: 1; display: flex; align-items: center; justify-content: center; }
+        .metric-label { font-size: 9px; color: #888; margin-top: auto; }
         .metric.negative .metric-value { color: #ff6b6b; }
+        .metric-loc { display: flex; flex-direction: column; gap: 1px; }
+        .metric-loc-added { font-size: 11px; font-weight: bold; color: #4caf50; }
+        .metric-loc-deleted { font-size: 11px; font-weight: bold; color: #f44336; }
         .calendar-container { margin-bottom: 15px; }
         .calendar-title { font-size: 12px; color: #888; margin-bottom: 8px; }
         .calendar-wrapper { display: flex; }
@@ -390,6 +397,13 @@ class GenerateUserStatsHtml {
             }
         }, true);
 
+        // ESC key to close comparison panel
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') {
+                closeComparison();
+            }
+        });
+
         // User card click for comparison
         document.querySelectorAll('.user-card:not(.avg-card)').forEach(card => {
             card.addEventListener('click', function(e) {
@@ -435,13 +449,13 @@ class GenerateUserStatsHtml {
             if (users.length === 0) return '<p>Выберите пользователей для сравнения</p>';
 
             const colors = ['#4fc3f7', '#ff7043', '#66bb6a', '#ffd700', '#e040fb'];
-            const labels = ['MR', 'LOC', 'Comments', 'Approves', 'Speed'];
-            const labelColors = ['#4fc3f7', '#7c4dff', '#ff7043', '#66bb6a', '#ffd700'];
+            const labels = ['MR', 'LOC', 'Threads', 'Approves', 'Quality', 'Speed'];
+            const labelColors = ['#4fc3f7', '#7c4dff', '#ff7043', '#66bb6a', '#e040fb', '#ffd700'];
 
             // Calculate max values for normalization across selected users
             const maxMr = Math.max(...users.map(u => u.mrMerged), 1);
-            const maxLoc = Math.max(...users.map(u => u.changedLoc), 100);
-            const maxComments = Math.max(...users.map(u => u.comments), 1);
+            const maxLoc = Math.max(...users.map(u => u.locTotal), 100);
+            const maxThreads = Math.max(...users.map(u => u.threads), 1);
             const maxApproves = Math.max(...users.map(u => u.approves), 1);
             const maxLifetime = 168;
 
@@ -451,9 +465,10 @@ class GenerateUserStatsHtml {
                 gridCircles += '<circle cx="150" cy="150" r="' + r + '" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>';
             });
 
+            // 6 axes, 60° apart
             let gridAxes = '';
-            for (let i = 0; i < 5; i++) {
-                const angle = -90 + i * 72;
+            for (let i = 0; i < 6; i++) {
+                const angle = -90 + i * 60;
                 const rad = angle * Math.PI / 180;
                 const x = 150 + 90 * Math.cos(rad);
                 const y = 150 + 90 * Math.sin(rad);
@@ -462,28 +477,36 @@ class GenerateUserStatsHtml {
 
             // Draw axis labels
             let axisLabels = '';
-            for (let i = 0; i < 5; i++) {
-                const angle = -90 + i * 72;
+            for (let i = 0; i < 6; i++) {
+                const angle = -90 + i * 60;
                 const rad = angle * Math.PI / 180;
-                const x = 150 + 110 * Math.cos(rad);
-                const y = 150 + 110 * Math.sin(rad);
-                axisLabels += '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="middle" fill="' + labelColors[i] + '" font-size="11" font-weight="bold">' + labels[i] + '</text>';
+                const x = 150 + 115 * Math.cos(rad);
+                const y = 150 + 115 * Math.sin(rad);
+                axisLabels += '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="middle" fill="' + labelColors[i] + '" font-size="10" font-weight="bold">' + labels[i] + '</text>';
             }
 
             // Draw each user's polygon
             let polygons = '';
             users.forEach((user, idx) => {
                 const mr = Math.min((user.mrMerged / maxMr) * 100, 100);
-                const loc = Math.min((user.changedLoc / maxLoc) * 100, 100);
-                const comments = Math.min((user.comments / maxComments) * 100, 100);
+                const loc = Math.min((user.locTotal / maxLoc) * 100, 100);
+                const threads = Math.min((user.threads / maxThreads) * 100, 100);
                 const approves = Math.min((user.approves / maxApproves) * 100, 100);
+                // Quality: use same formula as server - 100 - (threadsReceived * 30 / locTotal * 100)
+                const sensitivity = 30;
+                let quality;
+                if (user.locTotal > 0) {
+                    quality = Math.max(0, Math.min(100, 100 - (user.threadsReceivedOnMr * sensitivity / user.locTotal * 100)));
+                } else {
+                    quality = user.threadsReceivedOnMr === 0 ? 100 : 0;
+                }
                 const speed = user.avgMrLifetimeHours > 0
                     ? Math.min(((maxLifetime - Math.min(user.avgMrLifetimeHours, maxLifetime)) / maxLifetime) * 100, 100)
                     : 50;
 
-                const values = [mr, loc, comments, approves, speed];
+                const values = [mr, loc, threads, approves, quality, speed];
                 const points = values.map((v, i) => {
-                    const angle = -90 + i * 72;
+                    const angle = -90 + i * 60;
                     const rad = angle * Math.PI / 180;
                     const radius = v * 0.9; // 0-90 range
                     const x = 150 + radius * Math.cos(rad);
@@ -498,15 +521,23 @@ class GenerateUserStatsHtml {
             const legendHtml = '<div style="margin-top:15px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">' +
                 users.map((u, idx) => {
                     const lifetime = u.avgMrLifetimeHours > 0 ? (u.avgMrLifetimeHours < 24 ? u.avgMrLifetimeHours + 'h' : Math.floor(u.avgMrLifetimeHours/24) + 'd') : 'n/a';
+                    const sensitivity = 30;
+                    let qualityPct;
+                    if (u.locTotal > 0) {
+                        qualityPct = Math.max(0, Math.min(100, 100 - (u.threadsReceivedOnMr * sensitivity / u.locTotal * 100))).toFixed(1);
+                    } else {
+                        qualityPct = u.threadsReceivedOnMr === 0 ? '100.0' : '0.0';
+                    }
                     return '<div style="background:' + colors[idx] + '33;border-left:3px solid ' + colors[idx] + ';padding:8px 12px;border-radius:6px;font-size:11px;">' +
                         '<div style="font-weight:bold;margin-bottom:4px;">' + u.name + '</div>' +
-                        '<div style="color:#888;">MR: ' + u.mrMerged + ' | LOC: ' + u.changedLoc + '</div>' +
-                        '<div style="color:#888;">Comments: ' + u.comments + ' | Approves: ' + u.approves + '</div>' +
-                        '<div style="color:#888;">Speed: ' + lifetime + ' | Score: ' + u.score + '</div>' +
+                        '<div style="color:#888;">MR: ' + u.mrMerged + ' | LOC: ' + u.locTotal + '</div>' +
+                        '<div style="color:#888;">Threads: ' + u.threads + ' | Approves: ' + u.approves + '</div>' +
+                        '<div style="color:#888;">Quality: ' + qualityPct + '% | Speed: ' + lifetime + '</div>' +
+                        '<div style="color:#888;">Score: ' + u.score + '</div>' +
                         '</div>';
                 }).join('') + '</div>';
 
-            return '<svg class="comparison-chart" viewBox="0 0 300 300" style="background:rgba(0,0,0,0.2);border-radius:12px;">' +
+            return '<svg class="comparison-chart" viewBox="0 0 300 320" style="background:rgba(0,0,0,0.2);border-radius:12px;">' +
                 gridCircles + gridAxes + polygons + axisLabels +
                 '</svg>' + legendHtml;
         }
@@ -534,14 +565,17 @@ class GenerateUserStatsHtml {
             mrOpened = stats.sumOf { it.mrOpened } / count,
             mrMerged = stats.sumOf { it.mrMerged } / count,
             mrClosed = stats.sumOf { it.mrClosed } / count,
+            threads = stats.sumOf { it.threads } / count,
+            threadsOnOthersMr = stats.sumOf { it.threadsOnOthersMr } / count,
+            threadsReceivedOnMr = stats.sumOf { it.threadsReceivedOnMr } / count,
             comments = stats.sumOf { it.comments } / count,
-            commentsOnOthersMr = stats.sumOf { it.commentsOnOthersMr } / count,
-            commentsReceivedOnMr = stats.sumOf { it.commentsReceivedOnMr } / count,
             approves = stats.sumOf { it.approves } / count,
             avgMrLifetimeHours = if (stats.any { it.avgMrLifetimeHours > 0 }) {
                 stats.filter { it.avgMrLifetimeHours > 0 }.map { it.avgMrLifetimeHours }.average().toLong()
             } else 0L,
-            changedLoc = stats.sumOf { it.changedLoc } / count,
+            filesChanged = stats.sumOf { it.filesChanged } / count,
+            locAdded = stats.sumOf { it.locAdded } / count,
+            locDeleted = stats.sumOf { it.locDeleted } / count,
             dailyActivity = emptyMap()
         )
     }
@@ -549,15 +583,18 @@ class GenerateUserStatsHtml {
     private fun createEmptyStats(): GetFullUserStats.UserFullStats {
         return GetFullUserStats.UserFullStats(
             user = User(id = -1, username = "average", name = "Средний пользователь", state = "active", avatarUrl = "", webUrl = ""),
-            mrOpened = 0, mrMerged = 0, mrClosed = 0, comments = 0,
-            commentsOnOthersMr = 0, commentsReceivedOnMr = 0, approves = 0,
-            avgMrLifetimeHours = 0, changedLoc = 0, dailyActivity = emptyMap()
+            mrOpened = 0, mrMerged = 0, mrClosed = 0,
+            threads = 0, threadsOnOthersMr = 0, threadsReceivedOnMr = 0,
+            comments = 0, approves = 0,
+            avgMrLifetimeHours = 0, filesChanged = 0,
+            locAdded = 0, locDeleted = 0,
+            dailyActivity = emptyMap()
         )
     }
 
     private fun generateStatsJson(stats: Collection<GetFullUserStats.UserFullStats>): String {
         return "{" + stats.joinToString(",") { s ->
-            """"${s.user.id}":{"id":${s.user.id},"name":"${escapeJs(s.user.name)}","username":"${escapeJs(s.user.username)}","webUrl":"${escapeJs(s.user.webUrl)}","mrOpened":${s.mrOpened},"mrMerged":${s.mrMerged},"mrClosed":${s.mrClosed},"comments":${s.comments},"commentsOnOthersMr":${s.commentsOnOthersMr},"commentsReceivedOnMr":${s.commentsReceivedOnMr},"approves":${s.approves},"avgMrLifetimeHours":${s.avgMrLifetimeHours},"changedLoc":${s.changedLoc},"score":${s.score}}"""
+            """"${s.user.id}":{"id":${s.user.id},"name":"${escapeJs(s.user.name)}","username":"${escapeJs(s.user.username)}","webUrl":"${escapeJs(s.user.webUrl)}","mrOpened":${s.mrOpened},"mrMerged":${s.mrMerged},"mrClosed":${s.mrClosed},"threads":${s.threads},"threadsOnOthersMr":${s.threadsOnOthersMr},"threadsReceivedOnMr":${s.threadsReceivedOnMr},"comments":${s.comments},"approves":${s.approves},"avgMrLifetimeHours":${s.avgMrLifetimeHours},"filesChanged":${s.filesChanged},"locAdded":${s.locAdded},"locDeleted":${s.locDeleted},"locTotal":${s.locTotal},"score":${s.score}}"""
         } + "}"
     }
 
@@ -589,8 +626,18 @@ class GenerateUserStatsHtml {
             "Average MR Lifetime\nNo merged MRs in period"
         }
 
+        // Quality: ratio of LOC to threads received (higher = better code quality)
+        // threadsReceivedOnMr / locTotal ratio, inverted so lower is better
+        val qualityScore = if (stats.locTotal > 0) {
+            val ratio = stats.threadsReceivedOnMr.toDouble() / stats.locTotal.toDouble()
+            (1.0 - ratio.coerceIn(0.0, 1.0)) * 100.0
+        } else if (stats.threadsReceivedOnMr == 0L) {
+            100.0
+        } else {
+            0.0
+        }
+
         val penaltyDetail = calculatePenaltyDetail(stats)
-        val receivedCommentsPenalty = stats.commentsReceivedOnMr / 10
 
         return """
         <div class="user-card ${if (isAverage) "avg-card" else ""}" data-user-id="${stats.user.id}">
@@ -607,7 +654,7 @@ class GenerateUserStatsHtml {
                         """<div class="username">@${escapeHtml(stats.user.username)}</div>"""
                     }
                 </div>
-                <div class="score-badge" data-tooltip="Score Calculation\nMerged: ${stats.mrMerged}\nComments: ${stats.comments}\nApproves: ${stats.approves}\n${penaltyDetail}\nComments received penalty: -$receivedCommentsPenalty">${stats.score}</div>
+                <div class="score-badge" data-tooltip="Score Calculation\nMerged: ${stats.mrMerged}\nThreads: ${stats.threads}\nApproves: ${stats.approves}\n${penaltyDetail}\nQuality: ${String.format(Locale.US, "%.1f", qualityScore)}">${stats.score}</div>
             </div>
 
             <div class="metrics">
@@ -623,25 +670,38 @@ class GenerateUserStatsHtml {
                     <div class="metric-value">${stats.mrClosed}</div>
                     <div class="metric-label">Closed</div>
                 </div>
-                <div class="metric" data-tooltip="Comments Given\nTotal comments posted\nin all merge requests">
-                    <div class="metric-value">${stats.comments}</div>
-                    <div class="metric-label">Comments</div>
+                <div class="metric" data-tooltip="Threads Created\nDiscussion threads started\non merge requests">
+                    <div class="metric-value">${stats.threads}</div>
+                    <div class="metric-label">Threads</div>
                 </div>
-                <div class="metric" data-tooltip="Approves\nApprovals given (counted only if\ncommented in MR or MR ≤50 LOC)">
+                <div class="metric" data-tooltip="Approves\nApprovals given (counted only if\nhas threads in MR or MR ≤50 files)">
                     <div class="metric-value">${stats.approves}</div>
                     <div class="metric-label">Approves</div>
                 </div>
-                <div class="metric" data-tooltip="Changed Lines of Code\nTotal lines changed\nacross all merged MRs">
-                    <div class="metric-value">${stats.changedLoc}</div>
+            </div>
+            <div class="metrics">
+                <div class="metric" data-tooltip="Files Changed\nNumber of files changed\nacross all merged MRs">
+                    <div class="metric-value">${stats.filesChanged}</div>
+                    <div class="metric-label">Files</div>
+                </div>
+                <div class="metric" data-tooltip="Lines of Code\nAdded: ${stats.locAdded}\nDeleted: ${stats.locDeleted}\nTotal: ${stats.locTotal}">
+                    <div class="metric-loc">
+                        <div class="metric-loc-added">+${stats.locAdded}</div>
+                        <div class="metric-loc-deleted">-${stats.locDeleted}</div>
+                    </div>
                     <div class="metric-label">LOC</div>
                 </div>
-                <div class="metric ${if (stats.commentsReceivedOnMr > 0) "negative" else ""}" data-tooltip="Comments on Your MRs\nComments from others on your MRs\nLower is better (indicates code quality)\nPenalty: -${receivedCommentsPenalty} points">
-                    <div class="metric-value">${stats.commentsReceivedOnMr}</div>
+                <div class="metric ${if (stats.threadsReceivedOnMr > 0) "negative" else ""}" data-tooltip="Threads on Your MRs\nThreads from others on your MRs\nLower is better (indicates code quality)">
+                    <div class="metric-value">${stats.threadsReceivedOnMr}</div>
                     <div class="metric-label">Received</div>
                 </div>
                 <div class="metric" data-tooltip="$lifetimeTooltip">
                     <div class="metric-value">${lifetimeDisplay}</div>
                     <div class="metric-label">Avg Life</div>
+                </div>
+                <div class="metric" data-tooltip="Quality Score\n${String.format(Locale.US, "%.1f", qualityScore)}\nBased on threads/LOC ratio">
+                    <div class="metric-value">${String.format(Locale.US, "%.1f", qualityScore)}</div>
+                    <div class="metric-label">Quality</div>
                 </div>
             </div>
 
@@ -651,7 +711,7 @@ class GenerateUserStatsHtml {
             </div>
 
             <div class="rose-container">
-                ${generateRoseChart(stats, maxScore)}
+                ${generateRoseChart(stats, maxScore, qualityScore)}
             </div>
         </div>
     """.trimIndent()
@@ -772,77 +832,89 @@ class GenerateUserStatsHtml {
         """.trimIndent()
     }
 
-    private fun generateRoseChart(stats: GetFullUserStats.UserFullStats, maxScore: Long): String {
-        if (stats.mrTotal == 0L && stats.comments == 0L && stats.approves == 0L) {
+    private fun generateRoseChart(stats: GetFullUserStats.UserFullStats, maxScore: Long, qualityScore: Double): String {
+        if (stats.mrTotal == 0L && stats.threads == 0L && stats.approves == 0L) {
             return """<div style="text-align:center;color:#888;padding:40px;">No activity</div>"""
         }
 
-        val maxLoc = 500L
-        val maxLifetime = 168L
+        val maxLoc = 5000L
 
+        // 6 axes: MR, LOC, Threads, Approves, Quality, Speed
         val mrNorm = (stats.mrMerged.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
-        val locNorm = (stats.changedLoc.toFloat() / maxLoc * 100).coerceIn(0f, 100f)
-        val commentsNorm = (stats.comments.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
+        val locNorm = (stats.locTotal.toFloat() / maxLoc * 100).coerceIn(0f, 100f)
+        val threadsNorm = (stats.threads.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
         val approvesNorm = (stats.approves.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
-        val lifetimeNorm = if (stats.avgMrLifetimeHours > 0) {
+        // Quality: based on threadsReceivedOnMr / locTotal ratio (higher = better)
+        val qualityNorm = qualityScore.toFloat().coerceIn(0f, 100f)
+        // Speed: lower lifetime is better
+        val maxLifetime = 168L
+        val speedNorm = if (stats.avgMrLifetimeHours > 0) {
             ((maxLifetime - stats.avgMrLifetimeHours.coerceAtMost(maxLifetime)).toFloat() / maxLifetime * 100).coerceIn(0f, 100f)
         } else 50f
 
-        val values = listOf(mrNorm, locNorm, commentsNorm, approvesNorm, lifetimeNorm)
-        val labels = listOf("MR", "LOC", "Comments", "Approves", "Speed")
-        val colors = listOf("#4fc3f7", "#7c4dff", "#ff7043", "#66bb6a", "#ffd700")
+        val values = listOf(mrNorm, locNorm, threadsNorm, approvesNorm, qualityNorm, speedNorm)
+        val labels = listOf("MR", "LOC", "Threads", "Approves", "Quality", "Speed")
+        val colors = listOf("#4fc3f7", "#7c4dff", "#ff7043", "#66bb6a", "#e040fb", "#ffd700")
+
+        // 6 axes, 60° apart - center at 100,100 with viewBox 200x200 to fit labels
+        val center = 100f
+        val chartRadius = 65f
+        val labelRadius = 85f
 
         val points = values.mapIndexed { index, value ->
-            val angle = -90 + index * 72
-            polarToCartesian(angle, value * 0.6f + 15)
+            val angle = -90 + index * 60
+            polarToCartesian(angle, value * 0.6f + chartRadius * 0.25f)
         }
 
         val pathPoints = points.map { (x, y) -> "$x,$y" }
-        val pathData = "M${pathPoints[0]} L${pathPoints[1]} L${pathPoints[2]} L${pathPoints[3]} L${pathPoints[4]} Z"
+        val pathData = "M${pathPoints[0]} L${pathPoints[1]} L${pathPoints[2]} L${pathPoints[3]} L${pathPoints[4]} L${pathPoints[5]} Z"
 
-        val axes = (0..4).map { i ->
-            val angle = -90 + i * 72
-            val end = polarToCartesian(angle, 80f)
-            """<line x1="80" y1="80" x2="${end.first + 80}" y2="${end.second + 80}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>"""
+        val axes = (0..5).map { i ->
+            val angle = -90 + i * 60
+            val end = polarToCartesian(angle, chartRadius)
+            """<line x1="$center" y1="$center" x2="${end.first + center}" y2="${end.second + center}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>"""
         }.joinToString("\n")
 
-        val circles = listOf(25, 50, 75).map { r ->
-            """<circle cx="80" cy="80" r="$r" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>"""
+        val circles = listOf(22, 44, 65).map { r ->
+            """<circle cx="$center" cy="$center" r="$r" fill="none" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>"""
         }.joinToString("\n")
 
-        val labelsHtml = (0..4).map { i ->
-            val angle = -90 + i * 72
-            val pos = polarToCartesian(angle, 95f)
+        // Axis labels with values - positioned outside the chart
+        val labelsHtml = (0..5).map { i ->
+            val angle = -90 + i * 60
+            val pos = polarToCartesian(angle, labelRadius)
             val value = values[i].toInt()
-            """<text x="${pos.first + 80}" y="${pos.second + 80}" text-anchor="middle" fill="${colors[i]}" font-size="10" font-weight="bold">${labels[i]}: $value</text>"""
+            """<text x="${pos.first + center}" y="${pos.second + center}" text-anchor="middle" fill="${colors[i]}" font-size="9" font-weight="bold">${labels[i]}: $value</text>"""
         }.joinToString("\n")
 
         val lifetimeDisplay = formatLifetime(stats.avgMrLifetimeHours)
         val legendTooltips = listOf(
             "Merged MRs: ${stats.mrMerged}\nSuccessfully merged requests",
-            "Lines of Code: ${stats.changedLoc}\nTotal changed lines across MRs",
-            "Comments: ${stats.comments}\nTotal comments posted",
+            "Lines of Code: ${stats.locTotal}\nAdded: ${stats.locAdded}, Deleted: ${stats.locDeleted}",
+            "Threads: ${stats.threads}\nDiscussion threads started",
             "Approves: ${stats.approves}\nApprovals (with conditions)",
+            "Quality: ${String.format(Locale.US, "%.1f", qualityScore)}%\nThreads received: ${stats.threadsReceivedOnMr} on ${stats.locTotal} LOC",
             "Speed: $lifetimeDisplay\nAverage MR lifetime (${if (stats.avgMrLifetimeHours > 0) "${stats.avgMrLifetimeHours}h" else "no data"})"
         )
 
         return """
-        <svg class="rose-chart" viewBox="0 0 160 160">
+        <svg class="rose-chart" viewBox="0 0 200 200">
             $circles
             $axes
-            <path d="$pathData" transform="translate(80,80)"
+            <path d="$pathData" transform="translate($center,$center)"
                   fill="rgba(79, 195, 247, 0.25)" stroke="#4fc3f7" stroke-width="2"/>
             ${points.mapIndexed { i, p ->
-                """<circle cx="${p.first + 80}" cy="${p.second + 80}" r="4" fill="${colors[i]}"/>"""
+                """<circle cx="${p.first + center}" cy="${p.second + center}" r="4" fill="${colors[i]}"/>"""
             }.joinToString("\n")}
             $labelsHtml
         </svg>
         <div class="legend">
             <div class="legend-item" data-tooltip="${legendTooltips[0]}"><div class="legend-color" style="background:#4fc3f7"></div>MR (${stats.mrMerged})</div>
-            <div class="legend-item" data-tooltip="${legendTooltips[1]}"><div class="legend-color" style="background:#7c4dff"></div>LOC (${stats.changedLoc})</div>
-            <div class="legend-item" data-tooltip="${legendTooltips[2]}"><div class="legend-color" style="background:#ff7043"></div>Comments (${stats.comments})</div>
+            <div class="legend-item" data-tooltip="${legendTooltips[1]}"><div class="legend-color" style="background:#7c4dff"></div>LOC (${stats.locTotal})</div>
+            <div class="legend-item" data-tooltip="${legendTooltips[2]}"><div class="legend-color" style="background:#ff7043"></div>Threads (${stats.threads})</div>
             <div class="legend-item" data-tooltip="${legendTooltips[3]}"><div class="legend-color" style="background:#66bb6a"></div>Approves (${stats.approves})</div>
-            <div class="legend-item" data-tooltip="${legendTooltips[4]}"><div class="legend-color" style="background:#ffd700"></div>Speed ($lifetimeDisplay)</div>
+            <div class="legend-item" data-tooltip="${legendTooltips[4]}"><div class="legend-color" style="background:#e040fb"></div>Quality (${String.format(Locale.US, "%.1f", qualityScore)}%)</div>
+            <div class="legend-item" data-tooltip="${legendTooltips[5]}"><div class="legend-color" style="background:#ffd700"></div>Speed ($lifetimeDisplay)</div>
         </div>
     """.trimIndent()
     }

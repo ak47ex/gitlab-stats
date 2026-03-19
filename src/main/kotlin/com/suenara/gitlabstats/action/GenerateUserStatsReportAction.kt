@@ -2,10 +2,9 @@ package com.suenara.gitlabstats.action
 
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
+import com.suenara.gitlabstats.usecase.BotUserFilter
+import com.suenara.gitlabstats.usecase.CompositeUserFilter
+import kotlinx.serialization.json.*
 import java.time.LocalDate
 
 /**
@@ -18,7 +17,8 @@ import java.time.LocalDate
  *   "project": "project-name" or 123,
  *   "from_date": "2024-03-01",     // optional, ISO format
  *   "to_date": "2024-03-31",       // optional, ISO format
- *   "output": "report-filename"    // output filename (without .html)
+ *   "output": "report-filename",   // output filename (without .html)
+ *   "exclude_users": ["bot-username", "service-account"]  // optional, list of usernames to exclude
  * }
  */
 class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) : Action {
@@ -38,7 +38,12 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "user-stats-report"
 
-        val projectId = when (val projectValue = project as JsonPrimitive) {
+        // Parse exclude_users list
+        val excludeUsers = (declaration["exclude_users"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.toSet() ?: emptySet()
+
+        val projectId = when (val projectValue = project) {
             is JsonPrimitive -> {
                 if (projectValue.isString) {
                     useCaseFactory.findProject(projectValue.content).first().id
@@ -49,8 +54,19 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
             else -> throw IllegalArgumentException("Invalid project value")
         }
 
-        // Collect full stats
-        val stats = useCaseFactory.getFullUserStats(projectId, fromDate, toDate)
+        // Create user filter
+        val userFilter = if (excludeUsers.isNotEmpty()) {
+            CompositeUserFilter(listOf(
+                BotUserFilter(),
+                BotUserFilter(excludeUsers)
+            ))
+        } else {
+            BotUserFilter()
+        }
+
+        // Collect full stats with user filter
+        val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
+        val stats = getFullUserStats(projectId, fromDate, toDate)
 
         // Parse date range
         val dateRange = if (fromDate != null && toDate != null) {
