@@ -1,0 +1,408 @@
+package com.suenara.gitlabstats.model
+
+import java.time.Duration
+import java.time.LocalDate
+
+/**
+ * Raw statistics for a single reviewer with date-tracked data.
+ */
+data class ReviewerStats(
+    val user: User,
+    val approves: Int,
+    val threads: Int,
+    val comments: Int,
+    val detailedComments: Int,              // Comments >= 150 characters
+    val mrIdsWithActivity: Set<Long>,       // MR IDs where reviewer was active
+    val authorIdsReviewed: Set<Long>,       // Unique authors reviewed
+    val dailyActivity: Map<LocalDate, Int>, // Activity by date
+    val firstCommentTimes: List<Duration>,  // Time from MR creation to first comment
+    // Date-tracked data for quantum calculations
+    val datedApproves: List<DatedActivity>,     // Approves with dates
+    val datedThreads: List<DatedActivity>,      // Threads with dates
+    val datedComments: List<DatedActivity>,     // Comments with dates
+    val datedDetailedComments: List<DatedActivity>, // Detailed comments with dates
+    val datedMrActivity: List<DatedMrActivity>, // MR activity with dates
+    val datedAuthorActivity: List<DatedAuthorActivity>, // Author reviews with dates
+)
+
+/**
+ * Activity with date for filtering by quantum period.
+ */
+data class DatedActivity(
+    val date: LocalDate,
+    val count: Int = 1
+)
+
+/**
+ * MR activity with date.
+ */
+data class DatedMrActivity(
+    val mrId: Long,
+    val date: LocalDate
+)
+
+/**
+ * Author review with date.
+ */
+data class DatedAuthorActivity(
+    val authorId: Long,
+    val date: LocalDate
+)
+
+/**
+ * Single entry in the leaderboard with calculated metrics.
+ */
+data class ReviewLeaderboardEntry(
+    val position: Int,
+    val user: User,
+    val engagementScore: Double,            // approves*1 + threads*3 + comments*1
+    val mrCoverage: Double,                 // % of MRs with activity
+    val authorDiversity: Double,            // % of unique authors reviewed
+    val reviewQuality: Double,              // threads per approve
+    val avgTimeToFirstComment: Duration?,   // Average time to first comment
+    val streak: Int,                        // Current streak (weekends don't break)
+    val maxStreak: Int,                     // Maximum streak in period
+    val badges: List<BadgeWithLevel>,
+    val stats: ReviewerStats,
+)
+
+/**
+ * Complete leaderboard result with team statistics.
+ */
+data class ReviewLeaderboardResult(
+    val periodStart: LocalDate,
+    val periodEnd: LocalDate,
+    val quantumStart: LocalDate?,           // Start of current quantum (week/two-weeks/month)
+    val quantumEnd: LocalDate?,             // End of current quantum
+    val entries: List<ReviewLeaderboardEntry>,
+    val quantumEntries: List<ReviewLeaderboardEntry>, // Stats for last quantum only
+    val totalMrCount: Int,
+    val totalAuthorCount: Int,
+    val quantumMrCount: Int,                // MR count for quantum period
+    val quantumAuthorCount: Int,            // Author count for quantum period
+    val teamStats: TeamStats,
+)
+
+/**
+ * Aggregated team statistics.
+ */
+data class TeamStats(
+    val avgEngagementScore: Double,
+    val avgMrCoverage: Double,
+    val avgAuthorDiversity: Double,
+    val mostActiveDay: LocalDate?,
+    val mostQuietDay: LocalDate?,
+)
+
+/**
+ * Badge types for reviewer achievements with MMORPG-style levels.
+ * Includes fun references and easter eggs!
+ */
+enum class Badge(
+    val id: String,
+    val displayName: String,
+    val icon: String,
+    val description: String,
+    val easterEgg: String? = null,
+    val levels: List<BadgeLevel>
+) {
+    // === QUALITY BADGES ===
+    QUALITY_GUARDIAN(
+        id = "quality_guardian",
+        displayName = "Страж качества",
+        icon = "🛡️",
+        description = "Тредов на аппрув",
+        levels = listOf(
+            BadgeLevel(1, "Щитоносец", 1.0, "🛡️"),
+            BadgeLevel(2, "Защитник", 2.0, "🛡️🛡️"),
+            BadgeLevel(3, "Страж", 3.0, "🛡️🛡️🛡️"),
+            BadgeLevel(4, "Паладин", 4.0, "🏅"),
+            BadgeLevel(5, "Ангел-хранитель", 5.0, "👼")
+        )
+    ),
+
+    // === COVERAGE BADGES ===
+    MR_HUNTER(
+        id = "mr_hunter",
+        displayName = "Охотник за MR",
+        icon = "🔍",
+        description = "MR Coverage %",
+        easterEgg = "\"I see dead code\" - Шестое чувство",
+        levels = listOf(
+            BadgeLevel(1, "Следопыт", 30.0, "🔍"),
+            BadgeLevel(2, "Разведчик", 50.0, "🔍🔍"),
+            BadgeLevel(3, "Охотник", 70.0, "🎯"),
+            BadgeLevel(4, "Снайпер", 85.0, "🎯🎯"),
+            BadgeLevel(5, "Всевидящий", 95.0, "👁️")
+        )
+    ),
+
+    // === DIVERSITY BADGES ===
+    TEAM_PLAYER(
+        id = "team_player",
+        displayName = "Командный игрок",
+        icon = "🤝",
+        description = "Author Diversity %",
+        levels = listOf(
+            BadgeLevel(1, "Знакомый", 40.0, "🤝"),
+            BadgeLevel(2, "Коллега", 60.0, "🤝🤝"),
+            BadgeLevel(3, "Командный игрок", 80.0, "👥"),
+            BadgeLevel(4, "Душа команды", 90.0, "💝"),
+            BadgeLevel(5, "Мост между мирами", 95.0, "🌈")
+        )
+    ),
+
+    // === STREAK BADGES ===
+    STREAK_MASTER(
+        id = "streak_master",
+        displayName = "Streak мастер",
+        icon = "🔥",
+        description = "Дней подряд",
+        easterEgg = "\"I'm on fire!\" - Higher Ground",
+        levels = listOf(
+            BadgeLevel(1, "Искра", 3.0, "✨"),
+            BadgeLevel(2, "Пламя", 5.0, "🔥"),
+            BadgeLevel(3, "Пожар", 10.0, "🔥🔥"),
+            BadgeLevel(4, "Инферно", 20.0, "💥"),
+            BadgeLevel(5, "Феникс", 30.0, "🦅")
+        )
+    ),
+
+    // === SPEED BADGES ===
+    SPEEDY_REVIEWER(
+        id = "speedy_reviewer",
+        displayName = "Скоростной ревьювер",
+        icon = "⚡",
+        description = "Среднее время до коммента (часы, меньше = лучше)",
+        easterEgg = "\"Gotta go fast!\" - Sonic",
+        levels = listOf(
+            BadgeLevel(1, "Быстрый", 8.0, "⚡"),
+            BadgeLevel(2, "Проворный", 4.0, "⚡⚡"),
+            BadgeLevel(3, "Молниеносный", 2.0, "⚡⚡⚡"),
+            BadgeLevel(4, "Флэш", 1.0, "💨"),
+            BadgeLevel(5, "Мгновенный", 0.5, "🚀")
+        )
+    ),
+
+    // === MENTOR BADGES ===
+    MENTOR(
+        id = "mentor",
+        displayName = "Наставник",
+        icon = "📚",
+        description = "% развёрнутых комментариев (≥150 символов)",
+        easterEgg = "\"Do or do not. There is no try.\" - Yoda",
+        levels = listOf(
+            BadgeLevel(1, "Студент", 20.0, "📖"),
+            BadgeLevel(2, "Учитель", 30.0, "📚"),
+            BadgeLevel(3, "Профессор", 40.0, "🎓"),
+            BadgeLevel(4, "Мудрец", 50.0, "🧙"),
+            BadgeLevel(5, "Йода", 60.0, "👾")
+        )
+    ),
+
+    // === APPROVAL BADGES ===
+    APPROVAL_MACHINE(
+        id = "approval_machine",
+        displayName = "Машина аппрувов",
+        icon = "✅",
+        description = "Количество аппрувов",
+        easterEgg = "\"Approved with a vengeance\" - Криминальное чтиво",
+        levels = listOf(
+            BadgeLevel(1, "Новичок", 50.0, "✅"),
+            BadgeLevel(2, "Аппрувер", 100.0, "✅✅"),
+            BadgeLevel(3, "Профи", 200.0, "💯"),
+            BadgeLevel(4, "Машина", 500.0, "🤖"),
+            BadgeLevel(5, "Легенда", 1000.0, "👑")
+        )
+    ),
+
+    // === THREAD BADGES ===
+    THREAD_STARTER(
+        id = "thread_starter",
+        displayName = "Инициатор дискуссий",
+        icon = "💬",
+        description = "Количество тредов",
+        levels = listOf(
+            BadgeLevel(1, "Спрашивающий", 50.0, "❓"),
+            BadgeLevel(2, "Собеседник", 100.0, "💬"),
+            BadgeLevel(3, "Дискутант", 200.0, "💬💬"),
+            BadgeLevel(4, "Оратор", 500.0, "📢"),
+            BadgeLevel(5, "Влиятельный", 1000.0, "📣")
+        )
+    ),
+
+    // === COMMENTATOR BADGES ===
+    COMMENTATOR(
+        id = "commentator",
+        displayName = "Комментатор",
+        icon = "📝",
+        description = "Количество комментариев",
+        easterEgg = "\"Comments are the poetry of code\" - Неизвестный мудрец",
+        levels = listOf(
+            BadgeLevel(1, "Заметщик", 100.0, "📝"),
+            BadgeLevel(2, "Писатель", 250.0, "📝📝"),
+            BadgeLevel(3, "Автор", 500.0, "✍️"),
+            BadgeLevel(4, "Блогер", 1000.0, "📜"),
+            BadgeLevel(5, "Хроникёр", 2000.0, "📚")
+        )
+    ),
+
+    // === ENGAGEMENT BADGES ===
+    ENGAGEMENT_CHAMPION(
+        id = "engagement_champion",
+        displayName = "Чемпион вовлечённости",
+        icon = "⭐",
+        description = "Engagement Score",
+        levels = listOf(
+            BadgeLevel(1, "Участник", 500.0, "⭐"),
+            BadgeLevel(2, "Активист", 1000.0, "⭐⭐"),
+            BadgeLevel(3, "Чемпион", 2500.0, "🌟"),
+            BadgeLevel(4, "Суперзвезда", 5000.0, "💫"),
+            BadgeLevel(5, "Легенда", 10000.0, "✨")
+        )
+    ),
+
+    // === EASTER EGG BADGES ===
+
+    NIGHT_OWL(
+        id = "night_owl",
+        displayName = "Ночная сова",
+        icon = "🦉",
+        description = "Активность после 22:00 (если есть данные о времени)",
+        easterEgg = "\"Burn the midnight oil\" - Поговорка",
+        levels = listOf(
+            BadgeLevel(1, "Сова", 10.0, "🦉"),
+            BadgeLevel(2, "Ночной дожор", 25.0, "🌙"),
+            BadgeLevel(3, "Полуночник", 50.0, "🦉🦉"),
+            BadgeLevel(4, "Вампир", 100.0, "🧛"),
+            BadgeLevel(5, "Бессонница", 200.0, "😵")
+        )
+    ),
+
+    PERFECTIONIST(
+        id = "perfectionist",
+        displayName = "Перфекционист",
+        icon = "💎",
+        description = "Соотношение тредов к комментариям (много тредов)",
+        easterEgg = "\"Perfect is the enemy of good\" - Вольтер",
+        levels = listOf(
+            BadgeLevel(1, "Старательный", 1.5, "💎"),
+            BadgeLevel(2, "Дотошный", 2.0, "💎💎"),
+            BadgeLevel(3, "Перфекционист", 3.0, "💎💎💎"),
+            BadgeLevel(4, "Хирург", 4.0, "🔬"),
+            BadgeLevel(5, "Ювелир", 5.0, "💍")
+        )
+    ),
+
+    GHOST_REVIEWER(
+        id = "ghost_reviewer",
+        displayName = "Призрак ревью",
+        icon = "👻",
+        description = "Много аппрувов, мало комментариев",
+        easterEgg = "\"I see without being seen\" - Ghost protocol",
+        levels = listOf(
+            BadgeLevel(1, "Тень", 0.1, "👤"),
+            BadgeLevel(2, "Невидимка", 0.2, "👻"),
+            BadgeLevel(3, "Призрак", 0.5, "👻👻"),
+            BadgeLevel(4, "Фантом", 1.0, "🫥"),
+            BadgeLevel(5, "Каспер", 2.0, "👻👻👻")
+        )
+    ),
+
+    MARATHON_RUNNER(
+        id = "marathon_runner",
+        displayName = "Марафонец",
+        icon = "🏃",
+        description = "Суммарное время между первым и последним комментом в MR (часы)",
+        levels = listOf(
+            BadgeLevel(1, "Спринтер", 24.0, "🏃"),
+            BadgeLevel(2, "Бегун", 72.0, "🏃💨"),
+            BadgeLevel(3, "Марафонец", 168.0, "🏃🏃"),
+            BadgeLevel(4, "Ультрамарафонец", 336.0, "🏃‍♂️🔥"),
+            BadgeLevel(5, "Железный человек", 720.0, "🦾")
+        )
+    ),
+
+    MR_HOARDER(
+        id = "mr_hoarder",
+        displayName = "Коллекционер MR",
+        icon = "📦",
+        description = "Уникальных MR с активностью",
+        levels = listOf(
+            BadgeLevel(1, "Собиратель", 50.0, "📦"),
+            BadgeLevel(2, "Коллекционер", 100.0, "📦📦"),
+            BadgeLevel(3, "Дракон", 250.0, "🐉"),
+            BadgeLevel(4, "Сокровищница", 500.0, "🏛️"),
+            BadgeLevel(5, "Хранитель", 1000.0, "🗿")
+        )
+    ),
+
+    // Fun badges
+    CURIOUS_CAT(
+        id = "curious_cat",
+        displayName = "Любопытный кот",
+        icon = "🐱",
+        description = "Ревью MR от множества разных авторов (diversity × coverage)",
+        easterEgg = "\"Curiosity killed the cat, but satisfaction brought it back\"",
+        levels = listOf(
+            BadgeLevel(1, "Котёнок", 500.0, "🐱"),
+            BadgeLevel(2, "Исследователь", 1000.0, "🐱🐱"),
+            BadgeLevel(3, "Любопытный", 2000.0, "😺"),
+            BadgeLevel(4, "Детектив", 3500.0, "🕵️"),
+            BadgeLevel(5, "Шерлок", 5000.0, "🔍🐱")
+        )
+    ),
+
+    SWISS_KNIFE(
+        id = "swiss_knife",
+        displayName = "Швейцарский нож",
+        icon = "🔪",
+        description = "Баланс между аппрувами, тредами и комментариями",
+        levels = listOf(
+            BadgeLevel(1, "Инструмент", 0.3, "🔧"),
+            BadgeLevel(2, "Мультитул", 0.4, "🛠️"),
+            BadgeLevel(3, "Швейцарский нож", 0.5, "🔪"),
+            BadgeLevel(4, "Мастер на все руки", 0.6, "🧰"),
+            BadgeLevel(5, "Трансформер", 0.7, "🤖")
+        )
+    );
+
+    companion object {
+        /**
+         * Get badge level for a given metric value.
+         * For most badges, higher = better.
+         */
+        fun findLevel(badge: Badge, value: Double): BadgeLevel? {
+            return badge.levels.sortedByDescending { it.threshold }.firstOrNull { value >= it.threshold }
+        }
+
+        /**
+         * Get badge level for inverse metrics (lower = better, like time).
+         */
+        fun findLevelInverse(badge: Badge, value: Double): BadgeLevel? {
+            return badge.levels.sortedBy { it.threshold }.firstOrNull { value <= it.threshold }
+        }
+    }
+}
+
+/**
+ * Badge level definition.
+ */
+data class BadgeLevel(
+    val level: Int,
+    val title: String,
+    val threshold: Double,
+    val icon: String
+)
+
+/**
+ * Badge with achieved level.
+ */
+data class BadgeWithLevel(
+    val badge: Badge,
+    val level: BadgeLevel,
+    val value: Double
+) {
+    val displayIcon: String get() = level.icon
+    val displayText: String get() = "${badge.displayName} ${level.title}"
+}

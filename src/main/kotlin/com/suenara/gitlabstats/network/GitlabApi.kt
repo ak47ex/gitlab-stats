@@ -2,6 +2,9 @@ package com.suenara.gitlabstats.network
 
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.L
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import java.net.URI
@@ -14,6 +17,7 @@ import kotlin.random.Random
 class GitlabApi(
     gitlabUrl: String,
     private val privateToken: String,
+    requestsPerSecond: Int = 10
 ) {
 
     private val client: HttpClient = HttpClient.newBuilder()
@@ -21,6 +25,7 @@ class GitlabApi(
         .version(HttpClient.Version.HTTP_2)
         .build()
 
+    private val rateLimiter = RateLimiter(requestsPerSecond)
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
 
@@ -178,7 +183,7 @@ class GitlabApi(
             .let { RequestImpl(this, it) }
     }
 
-    fun execute(request: Request): Response {
+    suspend fun execute(request: Request): Response {
         return execute((request as RequestImpl).httpRequest)
     }
 
@@ -192,21 +197,23 @@ class GitlabApi(
     }
 
     interface Request {
-        fun execute(): Response
+        suspend fun execute(): Response
     }
 
     private class RequestImpl(val api: GitlabApi, val httpRequest: HttpRequest) : Request {
-        override fun execute(): Response {
+        override suspend fun execute(): Response = api.rateLimiter.withLimit {
             var retryCount = 3
             while (true) {
-                val result = api.execute(httpRequest)
+                val result = withContext(Dispatchers.IO) { api.execute(httpRequest) }
                 if (result.code == 200 || retryCount <= 0) {
-                    return result
+                    return@withLimit result
                 } else {
                     retryCount--
-                    Thread.sleep(Random.nextLong(100, 1000))
+                    delay(Random.nextLong(100, 1000))
                 }
             }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException("Should not reach here")
         }
     }
 
@@ -235,7 +242,7 @@ class GitlabApi(
 }
 
 
-inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {
+suspend inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {
     return execute(request).body().let {
         val json = JsonFactory()
         json.decodeFromJsonElement(serializer(T::class.java), it) as T
@@ -243,7 +250,7 @@ inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {
 }
 
 
-inline fun <reified T> GitlabApi.Request.executeFor(): T {
+suspend inline fun <reified T> GitlabApi.Request.executeFor(): T {
     return execute().body().let {
         val json = JsonFactory()
         try {

@@ -341,7 +341,7 @@ class GenerateUserStatsHtml {
 </head>
 <body>
     <h1>$title</h1>
-    <p class="subtitle">${displayFormatter.format(startDate)} - ${displayFormatter.format(endDate)} • ${stats.size} developers</p>
+    <p class="subtitle">${displayFormatter.format(startDate)} — ${displayFormatter.format(endDate)} • ${stats.size} разработчиков</p>
 
     <div class="stats-grid">
         ${generateUserCard(0, avgStats, startDate, endDate, maxActivity, maxScore, dateFormatter, isAverage = true)}
@@ -621,9 +621,9 @@ class GenerateUserStatsHtml {
 
         val lifetimeDisplay = formatLifetime(stats.avgMrLifetimeHours)
         val lifetimeTooltip = if (stats.avgMrLifetimeHours > 0) {
-            "Average MR Lifetime\n${stats.avgMrLifetimeHours} hours\n${String.format(Locale.US, "%.2f", stats.avgMrLifetimeHours / 24.0)} days"
+            "Среднее время жизни MR\n${stats.avgMrLifetimeHours} часов\n${String.format(Locale.US, "%.2f", stats.avgMrLifetimeHours / 24.0)} дней"
         } else {
-            "Average MR Lifetime\nNo merged MRs in period"
+            "Среднее время жизни MR\nНет вмёрженных MR за период"
         }
 
         // Quality: ratio of LOC to threads received (higher = better code quality)
@@ -654,59 +654,59 @@ class GenerateUserStatsHtml {
                         """<div class="username">@${escapeHtml(stats.user.username)}</div>"""
                     }
                 </div>
-                <div class="score-badge" data-tooltip="Score Calculation\nMerged: ${stats.mrMerged}\nThreads: ${stats.threads}\nApproves: ${stats.approves}\n${penaltyDetail}\nQuality: ${String.format(Locale.US, "%.1f", qualityScore)}">${stats.score}</div>
+                <div class="score-badge" data-tooltip="Расчёт Score\nВмёржено: ${stats.mrMerged}\nТреды: ${stats.threads}\nАппрувы: ${stats.approves}\n${penaltyDetail}\nКачество: ${String.format(Locale.US, "%.1f", qualityScore)}">${stats.score}</div>
             </div>
 
             <div class="metrics">
-                <div class="metric" data-tooltip="Opened MRs\nMerge requests created\nbut not yet merged">
+                <div class="metric" data-tooltip="Открытые MR\nMerge requests созданные,\nно ещё не вмёрженные">
                     <div class="metric-value">${stats.mrOpened}</div>
-                    <div class="metric-label">Opened</div>
+                    <div class="metric-label">Открыто</div>
                 </div>
-                <div class="metric" data-tooltip="Merged MRs\nSuccessfully merged\ninto target branch">
+                <div class="metric" data-tooltip="Вмёрженные MR\nУспешно вмёрженные\nв целевую ветку">
                     <div class="metric-value">${stats.mrMerged}</div>
-                    <div class="metric-label">Merged</div>
+                    <div class="metric-label">Вмёржено</div>
                 </div>
-                <div class="metric" data-tooltip="Closed MRs\nClosed without merging">
+                <div class="metric" data-tooltip="Закрытые MR\nЗакрыты без вмёрживания">
                     <div class="metric-value">${stats.mrClosed}</div>
-                    <div class="metric-label">Closed</div>
+                    <div class="metric-label">Закрыто</div>
                 </div>
-                <div class="metric" data-tooltip="Threads Created\nDiscussion threads started\non merge requests">
+                <div class="metric" data-tooltip="Треды созданы\nДискуссии начатые\nна merge requests">
                     <div class="metric-value">${stats.threads}</div>
-                    <div class="metric-label">Threads</div>
+                    <div class="metric-label">Треды</div>
                 </div>
-                <div class="metric" data-tooltip="Approves\nApprovals given (counted only if\nhas threads in MR or MR ≤50 files)">
+                <div class="metric" data-tooltip="Аппрувы\nАппрувы (учитываются только если\nесть треды в MR или MR ≤50 файлов)">
                     <div class="metric-value">${stats.approves}</div>
-                    <div class="metric-label">Approves</div>
+                    <div class="metric-label">Аппрувы</div>
                 </div>
             </div>
             <div class="metrics">
-                <div class="metric" data-tooltip="Files Changed\nNumber of files changed\nacross all merged MRs">
+                <div class="metric" data-tooltip="Файлы изменены\nКоличество изменённых файлов\nво всех вмёрженных MR">
                     <div class="metric-value">${stats.filesChanged}</div>
-                    <div class="metric-label">Files</div>
+                    <div class="metric-label">Файлы</div>
                 </div>
-                <div class="metric" data-tooltip="Lines of Code\nAdded: ${stats.locAdded}\nDeleted: ${stats.locDeleted}\nTotal: ${stats.locTotal}">
+                <div class="metric" data-tooltip="Строки кода\nДобавлено: ${stats.locAdded}\nУдалено: ${stats.locDeleted}\nВсего: ${stats.locTotal}">
                     <div class="metric-loc">
                         <div class="metric-loc-added">+${stats.locAdded}</div>
                         <div class="metric-loc-deleted">-${stats.locDeleted}</div>
                     </div>
                     <div class="metric-label">LOC</div>
                 </div>
-                <div class="metric ${if (stats.threadsReceivedOnMr > 0) "negative" else ""}" data-tooltip="Threads on Your MRs\nThreads from others on your MRs\nLower is better (indicates code quality)">
+                <div class="metric ${if (stats.threadsReceivedOnMr > 0) "negative" else ""}" data-tooltip="Треды на ваших MR\nТреды от других на ваших MR\nМеньше = лучше (качество кода)">
                     <div class="metric-value">${stats.threadsReceivedOnMr}</div>
-                    <div class="metric-label">Received</div>
+                    <div class="metric-label">Получено</div>
                 </div>
                 <div class="metric" data-tooltip="$lifetimeTooltip">
                     <div class="metric-value">${lifetimeDisplay}</div>
-                    <div class="metric-label">Avg Life</div>
+                    <div class="metric-label">Ср. жизнь</div>
                 </div>
-                <div class="metric" data-tooltip="Quality Score\n${String.format(Locale.US, "%.1f", qualityScore)}\nBased on threads/LOC ratio">
+                <div class="metric" data-tooltip="Оценка качества\n${String.format(Locale.US, "%.1f", qualityScore)}\nНа основе соотношения тредов/LOC">
                     <div class="metric-value">${String.format(Locale.US, "%.1f", qualityScore)}</div>
-                    <div class="metric-label">Quality</div>
+                    <div class="metric-label">Качество</div>
                 </div>
             </div>
 
             <div class="calendar-container">
-                <div class="calendar-title">Activity Calendar</div>
+                <div class="calendar-title">Календарь активности</div>
                 ${generateCalendar(startDate, endDate, stats.dailyActivity, maxActivity, dateFormatter)}
             </div>
 
@@ -720,24 +720,24 @@ class GenerateUserStatsHtml {
     private fun calculatePenaltyDetail(stats: GetFullUserStats.UserFullStats): String {
         return if (stats.avgMrLifetimeHours > 48) {
             val penalty = (stats.avgMrLifetimeHours - 48) / 24
-            "Lifetime penalty: -$penalty (>${stats.avgMrLifetimeHours}h avg)"
+            "Штраф за время: -$penalty (>${stats.avgMrLifetimeHours}ч в среднем)"
         } else {
-            "Lifetime penalty: 0 (≤48h avg)"
+            "Штраф за время: 0 (≤48ч в среднем)"
         }
     }
 
     private fun formatLifetime(hours: Long): String {
         return if (hours <= 0) {
-            "n/a"
+            "н/д"
         } else if (hours < 24) {
-            "${hours}h"
+            "${hours}ч"
         } else {
             val days = hours / 24
             val remainingHours = hours % 24
             if (remainingHours > 0) {
-                "${days}d ${remainingHours}h"
+                "${days}д ${remainingHours}ч"
             } else {
-                "${days}d"
+                "${days}д"
             }
         }
     }
@@ -812,7 +812,7 @@ class GenerateUserStatsHtml {
                 count <= maxActivity * 0.75 -> "level-3"
                 else -> "level-4"
             }
-            val tooltip = if (count > 0) "${dateFormatter.format(date)}: $count activities" else ""
+            val tooltip = if (count > 0) "${dateFormatter.format(date)}: $count активностей" else ""
             val dataTooltip = if (count > 0) """data-tooltip="$tooltip"""" else ""
             days.add("""<div class="calendar-day $level" $dataTooltip></div>""")
             date = date.plusDays(1)
@@ -834,7 +834,7 @@ class GenerateUserStatsHtml {
 
     private fun generateRoseChart(stats: GetFullUserStats.UserFullStats, maxScore: Long, qualityScore: Double): String {
         if (stats.mrTotal == 0L && stats.threads == 0L && stats.approves == 0L) {
-            return """<div style="text-align:center;color:#888;padding:40px;">No activity</div>"""
+            return """<div style="text-align:center;color:#888;padding:40px;">Нет активности</div>"""
         }
 
         val maxLoc = 5000L
@@ -889,12 +889,12 @@ class GenerateUserStatsHtml {
 
         val lifetimeDisplay = formatLifetime(stats.avgMrLifetimeHours)
         val legendTooltips = listOf(
-            "Merged MRs: ${stats.mrMerged}\nSuccessfully merged requests",
-            "Lines of Code: ${stats.locTotal}\nAdded: ${stats.locAdded}, Deleted: ${stats.locDeleted}",
-            "Threads: ${stats.threads}\nDiscussion threads started",
-            "Approves: ${stats.approves}\nApprovals (with conditions)",
-            "Quality: ${String.format(Locale.US, "%.1f", qualityScore)}%\nThreads received: ${stats.threadsReceivedOnMr} on ${stats.locTotal} LOC",
-            "Speed: $lifetimeDisplay\nAverage MR lifetime (${if (stats.avgMrLifetimeHours > 0) "${stats.avgMrLifetimeHours}h" else "no data"})"
+            "Вмёрженные MR: ${stats.mrMerged}\nУспешно вмёрженные реквесты",
+            "Строки кода: ${stats.locTotal}\nДобавлено: ${stats.locAdded}, Удалено: ${stats.locDeleted}",
+            "Треды: ${stats.threads}\nНачатые дискуссии",
+            "Аппрувы: ${stats.approves}\nАппрувы (с условиями)",
+            "Качество: ${String.format(Locale.US, "%.1f", qualityScore)}%\nТредов получено: ${stats.threadsReceivedOnMr} на ${stats.locTotal} LOC",
+            "Скорость: $lifetimeDisplay\nСреднее время жизни MR (${if (stats.avgMrLifetimeHours > 0) "${stats.avgMrLifetimeHours}ч" else "нет данных"})"
         )
 
         return """

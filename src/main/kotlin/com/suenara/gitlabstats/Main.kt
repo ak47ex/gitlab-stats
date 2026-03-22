@@ -31,6 +31,7 @@ suspend fun main(args: Array<String>) {
         register(CollectUserEventsAction(useCaseFactory))
         register(CollectCommitStatsAction(useCaseFactory))
         register(GenerateUserStatsReportAction(useCaseFactory))
+        register(GenerateReviewLeaderboardAction(useCaseFactory))
     }
 
     val json = File(arguments[ArgumentsParser.Argument.ACTIONS]!!).inputStream().let {

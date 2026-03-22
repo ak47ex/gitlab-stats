@@ -114,4 +114,19 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
 
     val findProject: suspend (String) -> List<com.suenara.gitlabstats.model.Project>
         get() = { name -> repositoryFactory.projectRepository.find(name) }
+
+    // Review Leaderboard
+    val getReviewLeaderboard: GetReviewLeaderboard
+        get() = GetReviewLeaderboard(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.discussionRepository
+        )
+
+    val generateReviewLeaderboardHtml: GenerateReviewLeaderboardHtml
+        get() = GenerateReviewLeaderboardHtml()
+
+    val writeLeaderboardToFile: WriteLeaderboardToFile
+        get() = WriteLeaderboardToFile()
 }

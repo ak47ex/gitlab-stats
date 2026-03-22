@@ -101,9 +101,32 @@ Main.kt
   "project": "project-name" | 123,
   "from_date": "2024-03-01",
   "to_date": "2024-03-31",
-  "output": "report-filename"
+  "output": "report-filename",
+  "exclude_users": ["bot-username"]
 }
 ```
+
+#### generate_review_leaderboard
+Мотивационный лидерборд по код-ревью с MMORPG-стилем бейджей (17 типов, 5 уровней каждый).
+```json
+{
+  "action": "generate_review_leaderboard",
+  "project": "project-name" | 123,
+  "from_date": "2024-07-01",
+  "to_date": "2024-12-31",
+  "period": "week",
+  "output": "review-leaderboard",
+  "exclude_users": ["bot-username"]
+}
+```
+**Параметры:**
+- `period` — квант для текущего периода: `day`, `week`, `two-weeks`, `month`
+
+**Ключевые файлы:**
+- `model/ReviewLeaderboardStats.kt` — модели данных, Badge enum с уровнями
+- `usecase/GetReviewLeaderboard.kt` — бизнес-логика сбора статистики
+- `usecase/GenerateReviewLeaderboardHtml.kt` — генерация HTML
+- `util/StreakCalculator.kt` — расчёт streak с учётом выходных
 
 #### collect_comments_action
 Статистика комментариев к MR.

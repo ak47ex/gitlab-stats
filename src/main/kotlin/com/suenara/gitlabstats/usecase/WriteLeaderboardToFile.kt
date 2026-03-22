@@ -1,0 +1,62 @@
+package com.suenara.gitlabstats.usecase
+
+import com.suenara.gitlabstats.model.ReviewLeaderboardResult
+import java.io.File
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/**
+ * Writes leaderboard results to CSV file.
+ */
+class WriteLeaderboardToFile {
+
+    operator fun invoke(fileName: String, result: ReviewLeaderboardResult) {
+        val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+        val date = LocalDate.now().format(dateFormatter)
+
+        val dir = File("summary")
+        dir.mkdirs()
+
+        val file = File(dir, "$date $fileName.csv")
+
+        val content = buildString {
+            // Header
+            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Среднее время,Достижения")
+
+            // Data rows
+            result.entries.forEach { entry ->
+                val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
+                val avgTime = entry.avgTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+                val quality = if (entry.reviewQuality > 0) String.format("%.2f", entry.reviewQuality) else "н/д"
+
+                appendLine(
+                    "${entry.position}," +
+                    "\"${entry.user.username}\"," +
+                    "\"${entry.user.name}\"," +
+                    "${String.format("%.0f", entry.engagementScore)}," +
+                    "${entry.stats.approves}," +
+                    "${entry.stats.threads}," +
+                    "${entry.stats.comments}," +
+                    "${String.format("%.1f", entry.mrCoverage)}," +
+                    "${String.format("%.1f", entry.authorDiversity)}," +
+                    "$quality," +
+                    "${entry.streak}," +
+                    "${entry.maxStreak}," +
+                    "$avgTime," +
+                    "\"$badges\""
+                )
+            }
+        }
+
+        file.writeText(content)
+    }
+
+    private fun formatDuration(duration: java.time.Duration): String {
+        val hours = duration.toHours()
+        return when {
+            hours < 1 -> "${duration.toMinutes()}м"
+            hours < 24 -> "${hours}ч ${duration.toMinutes() % 60}м"
+            else -> "${hours / 24}д ${hours % 24}ч"
+        }
+    }
+}
