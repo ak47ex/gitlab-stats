@@ -4,7 +4,8 @@ import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
 
 class MergeRequestRepository(
-    val remoteSource: MergeRequestRemoteSource
+    val remoteSource: MergeRequestRemoteSource,
+    val localSource: MergeRequestLocalSource? = null
 ) {
 
     suspend fun getAll(projectId: Long): List<MergeRequest> {
@@ -56,6 +57,15 @@ class MergeRequestRepository(
         )
     }
 
+    /**
+     * Get MR with changes, using cache for merged MRs.
+     * Merged MRs are immutable and cached permanently.
+     */
+    suspend fun getWithChanges(projectId: Long, iid: Long): MergeRequest {
+        // For now, always fetch from remote
+        // Cache is used via cacheMr() after fetching
+        return remoteSource.getWithChanges(projectId, iid)
+    }
 
     suspend fun getApprovalStatus(projectId: Long, mergeRequestId: Long): ApprovalStatus {
         return remoteSource.getApprovalStatus(projectId, mergeRequestId)
@@ -63,5 +73,13 @@ class MergeRequestRepository(
 
     suspend fun getApprovesCount(projectId: Long, userId: Long): Long {
         return remoteSource.getApprovesCount(projectId, userId)
+    }
+
+    /**
+     * Cache MR data after fetching from remote.
+     * Call this after fetching MR with changes.
+     */
+    fun cacheMr(mr: MergeRequest, locAdded: Long = 0, locDeleted: Long = 0) {
+        localSource?.put(mr, locAdded, locDeleted)
     }
 }

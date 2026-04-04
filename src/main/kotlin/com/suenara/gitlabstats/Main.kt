@@ -32,6 +32,10 @@ suspend fun main(args: Array<String>) {
         register(CollectCommitStatsAction(useCaseFactory))
         register(GenerateUserStatsReportAction(useCaseFactory))
         register(GenerateReviewLeaderboardAction(useCaseFactory))
+        // LLM-powered reports
+        register(GenerateLLMReportAction(useCaseFactory))
+        // Gamification reports
+        register(GenerateGamificationReportAction(useCaseFactory))
     }
 
     val json = File(arguments[ArgumentsParser.Argument.ACTIONS]!!).inputStream().let {

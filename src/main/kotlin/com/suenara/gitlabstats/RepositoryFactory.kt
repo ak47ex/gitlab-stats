@@ -11,6 +11,7 @@ import com.suenara.gitlabstats.repository.group.GroupDataMapper
 import com.suenara.gitlabstats.repository.group.GroupLocalSource
 import com.suenara.gitlabstats.repository.group.GroupRemoteSource
 import com.suenara.gitlabstats.repository.group.GroupRepository
+import com.suenara.gitlabstats.repository.mergerequest.MergeRequestLocalSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.note.NoteRemoteSource
@@ -49,7 +50,10 @@ class RepositoryFactory(private val api: GitlabApi) {
         }
 
     val mergeRequestRepository: MergeRequestRepository
-        get() = MergeRequestRepository(MergeRequestRemoteSource(api))
+        get() = MergeRequestRepository(
+            remoteSource = MergeRequestRemoteSource(api),
+            localSource = MergeRequestLocalSource.create()
+        )
 
     val noteRepository: NoteRepository
         get() = NoteRepository(NoteRemoteSource(api))

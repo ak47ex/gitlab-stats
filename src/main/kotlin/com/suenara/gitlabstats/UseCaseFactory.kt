@@ -129,4 +129,20 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
 
     val writeLeaderboardToFile: WriteLeaderboardToFile
         get() = WriteLeaderboardToFile()
+
+    // Developer XP
+    val calculateDeveloperXP: CalculateDeveloperXP
+        get() = CalculateDeveloperXP()
+
+    // Quests
+    val calculateQuests: CalculateQuests
+        get() = CalculateQuests()
+
+    // Team Achievements
+    val calculateTeamAchievements: CalculateTeamAchievements
+        get() = CalculateTeamAchievements()
+
+    // Gamification Report
+    val generateGamificationReport: GenerateGamificationReport
+        get() = GenerateGamificationReport()
 }

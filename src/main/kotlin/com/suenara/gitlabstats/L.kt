@@ -39,6 +39,7 @@ object L {
 
     fun warn(vararg args: Any?) {
         println(args.contentToString().yellow)
+        args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().yellow) }
     }
 
     fun error(vararg args: Any?) {

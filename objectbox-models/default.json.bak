@@ -70,10 +70,216 @@
         }
       ],
       "relations": []
+    },
+    {
+      "id": "3:4938144724377474340",
+      "lastPropertyId": "8:3474678859579190860",
+      "name": "GroupData",
+      "properties": [
+        {
+          "id": "1:1967934676025400612",
+          "name": "id",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:1688176701185258478",
+          "name": "name",
+          "type": 9
+        },
+        {
+          "id": "3:990997023591875713",
+          "name": "description",
+          "type": 9
+        },
+        {
+          "id": "4:2259394716159318404",
+          "name": "path",
+          "type": 9
+        },
+        {
+          "id": "5:6678512745264504066",
+          "name": "avatarUrl",
+          "type": 9
+        },
+        {
+          "id": "6:1304644541947855970",
+          "name": "fullName",
+          "type": 9
+        },
+        {
+          "id": "7:1948527209347460529",
+          "name": "fullPath",
+          "type": 9
+        },
+        {
+          "id": "8:3474678859579190860",
+          "name": "webUrl",
+          "type": 9
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "4:4056218997240371900",
+      "lastPropertyId": "18:9115914814528181226",
+      "name": "DeveloperXPData",
+      "properties": [
+        {
+          "id": "1:453691840203793334",
+          "name": "id",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:7617259643095831782",
+          "name": "userId",
+          "indexId": "1:2465185555314964883",
+          "type": 6,
+          "flags": 40
+        },
+        {
+          "id": "3:4807683836671906579",
+          "name": "username",
+          "type": 9
+        },
+        {
+          "id": "4:8983719183184720217",
+          "name": "name",
+          "type": 9
+        },
+        {
+          "id": "5:2478529942817469048",
+          "name": "xp",
+          "type": 6
+        },
+        {
+          "id": "6:8181946882241672584",
+          "name": "level",
+          "type": 5
+        },
+        {
+          "id": "7:5404931533497452683",
+          "name": "lastCalculated",
+          "type": 6
+        },
+        {
+          "id": "8:5779070578674683637",
+          "name": "mrMergedXp",
+          "type": 6
+        },
+        {
+          "id": "9:595531835591368529",
+          "name": "locAddedXp",
+          "type": 6
+        },
+        {
+          "id": "10:25204277156538131",
+          "name": "locDeletedXp",
+          "type": 6
+        },
+        {
+          "id": "11:3513559434390390594",
+          "name": "threadsReceivedPenalty",
+          "type": 6
+        },
+        {
+          "id": "12:7731475952190867031",
+          "name": "qualityBonus",
+          "type": 6
+        },
+        {
+          "id": "13:328206489959275364",
+          "name": "streakBonus",
+          "type": 6
+        },
+        {
+          "id": "14:4242470413509147048",
+          "name": "approvesXp",
+          "type": 6
+        },
+        {
+          "id": "15:2923493609303942132",
+          "name": "threadsXp",
+          "type": 6
+        },
+        {
+          "id": "16:765269553578760213",
+          "name": "commentsXp",
+          "type": 6
+        },
+        {
+          "id": "17:8728729165032097069",
+          "name": "streak",
+          "type": 5
+        },
+        {
+          "id": "18:9115914814528181226",
+          "name": "maxStreak",
+          "type": 5
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "5:383904065923771031",
+      "lastPropertyId": "9:2053543456520659848",
+      "name": "UserQuestData",
+      "properties": [
+        {
+          "id": "1:2753657251083875926",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:4273935926580646889",
+          "name": "userIdQuestId",
+          "indexId": "2:7304531547717548353",
+          "type": 9,
+          "flags": 2080
+        },
+        {
+          "id": "3:6431748058879400982",
+          "name": "userId",
+          "type": 6
+        },
+        {
+          "id": "4:8384516703448050261",
+          "name": "questId",
+          "type": 9
+        },
+        {
+          "id": "5:3122036450830529634",
+          "name": "completed",
+          "type": 1
+        },
+        {
+          "id": "6:7194543199451296988",
+          "name": "completedAt",
+          "type": 6
+        },
+        {
+          "id": "7:4478308698424177733",
+          "name": "progress",
+          "type": 8
+        },
+        {
+          "id": "8:7695426592134070598",
+          "name": "period",
+          "type": 9
+        },
+        {
+          "id": "9:2053543456520659848",
+          "name": "lastUpdated",
+          "type": 6
+        }
+      ],
+      "relations": []
     }
   ],
-  "lastEntityId": "2:7894454178969855242",
-  "lastIndexId": "0:0",
+  "lastEntityId": "5:383904065923771031",
+  "lastIndexId": "2:7304531547717548353",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
   "modelVersion": 5,
