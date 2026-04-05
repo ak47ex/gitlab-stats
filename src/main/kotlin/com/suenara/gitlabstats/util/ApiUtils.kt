@@ -78,7 +78,7 @@ inline fun <reified T> GitlabApi.Response.wrapApiError(block: (GitlabApi.Respons
             L.error("Failed with error in response: ${error}")
             throw ApiException(error, t)
         }.onFailure {
-            L.error("Failed with response: ${body()}", t)
+            L.error("Failed with response: ${body().toString().take(400)}", t)
         }
         throw t
     }

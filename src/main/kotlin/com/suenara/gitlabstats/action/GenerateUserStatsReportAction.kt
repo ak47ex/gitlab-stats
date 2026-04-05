@@ -4,6 +4,8 @@ import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
+import com.suenara.gitlabstats.usecase.UserFilter
+import com.suenara.gitlabstats.usecase.WhitelistUserFilter
 import kotlinx.serialization.json.*
 import java.time.LocalDate
 
@@ -43,6 +45,11 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
             ?.mapNotNull { (it as? JsonPrimitive)?.content }
             ?.toSet() ?: emptySet()
 
+        // Parse users whitelist
+        val includeUsers = (declaration["users"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.toSet()
+
         val projectId = when (val projectValue = project) {
             is JsonPrimitive -> {
                 if (projectValue.isString) {
@@ -55,13 +62,22 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
         }
 
         // Create user filter
-        val userFilter = if (excludeUsers.isNotEmpty()) {
-            CompositeUserFilter(listOf(
-                BotUserFilter(),
-                BotUserFilter(excludeUsers)
-            ))
-        } else {
-            BotUserFilter()
+        val userFilter = when {
+            includeUsers != null && includeUsers.isNotEmpty() -> {
+                val filters = mutableListOf<UserFilter>(WhitelistUserFilter(includeUsers))
+                filters.add(BotUserFilter())
+                if (excludeUsers.isNotEmpty()) {
+                    filters.add(BotUserFilter(excludeUsers))
+                }
+                CompositeUserFilter(filters)
+            }
+            excludeUsers.isNotEmpty() -> {
+                CompositeUserFilter(listOf(
+                    BotUserFilter(),
+                    BotUserFilter(excludeUsers)
+                ))
+            }
+            else -> BotUserFilter()
         }
 
         // Collect full stats with user filter

@@ -37,6 +37,16 @@ object L {
         println(result)
     }
 
+    fun debug(vararg args: Any?) {
+        if (!DEBUG) return
+        val result = with(sb) {
+            clear()
+            enrichData(sb)
+            args.joinTo(this)
+        }.toString()
+        println(result)
+    }
+
     fun warn(vararg args: Any?) {
         println(args.contentToString().yellow)
         args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().yellow) }

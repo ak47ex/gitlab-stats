@@ -5,9 +5,10 @@ import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
+import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
-import com.suenara.gitlabstats.util.concurrentMap
+import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asFlow
@@ -32,7 +33,7 @@ import kotlin.math.roundToLong
 class GetFullUserStats(
     private val userRepository: UserRepository,
     private val projectRepository: ProjectRepository,
-    private val mergeRequestRepository: MergeRequestRemoteSource,
+    private val mergeRequestRepository: MergeRequestRepository,
     private val discussionRepository: DiscussionRepository,
     private val mrFilter: MrFilter = DefaultMrFilter(),
     private val userFilter: UserFilter = BotUserFilter()
@@ -57,15 +58,16 @@ class GetFullUserStats(
         projectId: Long,
         mr: MergeRequest
     ): MrProcessingResult = coroutineScope {
+        val mrState = mr.state.name.lowercase()
         // Launch parallel requests for each MR
         val changesDeferred = async {
-            runCatching { mergeRequestRepository.getWithChanges(projectId, mr.iid) }.getOrNull()
+            runCatching { mergeRequestRepository.getWithChanges(projectId, mr.iid, mrState) }.getOrNull()
         }
         val discussionsDeferred = async {
-            runCatching { discussionRepository.getMrDiscussions(projectId, mr.iid) }.getOrNull() ?: emptyList()
+            runCatching { discussionRepository.getMrDiscussions(projectId, mr.iid, mrState) }.getOrNull() ?: emptyList()
         }
         val approvalsDeferred = async {
-            runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid) }.getOrNull()
+            runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid, mrState) }.getOrNull()
         }
 
         // Wait for all requests to complete
@@ -145,7 +147,7 @@ class GetFullUserStats(
         // Each MR makes 3 parallel API calls (changes, discussions, approvals)
         // With rate limit of 10 req/sec, 4 MRs = 12 requests (slightly above limit but OK with latency)
         val results = mergedMRs.asFlow()
-            .concurrentMap(concurrency = 4) { mr ->
+            .concurrentMapWithProgress(concurrency = 4, total = mergedMRs.size, logInterval = 50) { mr ->
                 processMergeRequest(projectId, mr)
             }
             .toList()

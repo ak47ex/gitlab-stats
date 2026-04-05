@@ -3,13 +3,14 @@ package com.suenara.gitlabstats.usecase
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
+import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
 
 class GetMrStatsByAuthor(
     private val userRepository: UserRepository,
     private val projectRepository: ProjectRepository,
-    private val mergeRequestRepository: MergeRequestRemoteSource,
+    private val mergeRequestRepository: MergeRequestRepository,
 ) {
     suspend operator fun invoke(
         projectName: String,

@@ -2,12 +2,9 @@
 
 package com.suenara.gitlabstats.util
 
-import kotlinx.coroutines.flow.DEFAULT_CONCURRENCY
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.flatMapConcat
-import kotlinx.coroutines.flow.flatMapMerge
-import kotlinx.coroutines.flow.flow
+import com.suenara.gitlabstats.L
+import kotlinx.coroutines.flow.*
+import java.util.concurrent.atomic.AtomicInteger
 
 inline fun <T, R> Flow<T>.concurrentMap(
     concurrency: Int = DEFAULT_CONCURRENCY,
@@ -15,6 +12,29 @@ inline fun <T, R> Flow<T>.concurrentMap(
 ): Flow<R> = flatMapMerge(concurrency) { item ->
     flow {
         emit(transformation(item))
+    }
+}
+
+/**
+ * Concurrent map with progress logging.
+ * Logs progress every [logInterval] items or when complete.
+ */
+inline fun <T, R> Flow<T>.concurrentMapWithProgress(
+    concurrency: Int = DEFAULT_CONCURRENCY,
+    total: Int,
+    logInterval: Int = 100,
+    crossinline transformation: suspend (T) -> R
+): Flow<R> {
+    val processed = AtomicInteger(0)
+    return flatMapMerge(concurrency) { item ->
+        flow {
+            emit(transformation(item))
+            val count = processed.incrementAndGet()
+            if (count % logInterval == 0 || count == total) {
+                val percent = (count * 100 / total)
+                L.info("Progress: $count/$total ($percent%)")
+            }
+        }
     }
 }
 

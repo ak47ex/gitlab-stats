@@ -58,3 +58,15 @@ class CompositeUserFilter(
 class NoOpUserFilter : UserFilter {
     override fun shouldExclude(user: User): Boolean = false
 }
+
+/**
+ * Filter that only allows users from a whitelist.
+ * Users not in the whitelist are excluded.
+ */
+class WhitelistUserFilter(
+    private val allowedUsernames: Set<String>
+) : UserFilter {
+    override fun shouldExclude(user: User): Boolean {
+        return user.username !in allowedUsernames
+    }
+}

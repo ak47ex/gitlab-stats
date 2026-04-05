@@ -2,8 +2,13 @@
 
 package com.suenara.gitlabstats.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * https://docs.gitlab.com/ee/api/merge_requests.html
@@ -59,7 +64,9 @@ data class MergeRequest(
     @SerialName("has_conflicts") val hasConflicts: Boolean?,
     @SerialName("blocking_discussions_resolved") val blockingDiscussionsResolved: Boolean?,
     @SerialName("approvals_before_merge") val approvalsBeforeMerge: Long?,
-    @SerialName("changes_count") val changesCount: Long? = null,
+    @SerialName("changes_count")
+    @Serializable(with = ChangesCountSerializer::class)
+    val changesCount: Long? = null,
     val changes: List<MrChange>? = null,
 ) {
     @Serializable
@@ -187,5 +194,30 @@ data class MrChange(
         }
 
         return Pair(additions, deletions)
+    }
+}
+
+/**
+ * Custom serializer for changes_count field.
+ * GitLab API may return values like "709+" when the count exceeds a threshold,
+ * indicating "709 or more" changes.
+ */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+object ChangesCountSerializer : KSerializer<Long?> {
+    override val descriptor = PrimitiveSerialDescriptor("ChangesCount", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): Long? {
+        val value = decoder.decodeString()
+        if (value.isNullOrEmpty()) return null
+        // Remove trailing '+' if present and parse as Long
+        return value.removeSuffix("+").toLongOrNull()
+    }
+
+    override fun serialize(encoder: Encoder, value: Long?) {
+        if (value != null) {
+            encoder.encodeString(value.toString())
+        } else {
+            encoder.encodeNull()
+        }
     }
 }

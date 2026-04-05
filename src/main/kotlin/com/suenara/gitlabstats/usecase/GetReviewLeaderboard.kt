@@ -4,10 +4,11 @@ import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.*
 import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
+import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
 import com.suenara.gitlabstats.util.StreakCalculator
-import com.suenara.gitlabstats.util.concurrentMap
+import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asFlow
@@ -30,7 +31,7 @@ import java.time.format.DateTimeFormatter
 class GetReviewLeaderboard(
     private val userRepository: UserRepository,
     private val projectRepository: ProjectRepository,
-    private val mergeRequestRepository: MergeRequestRemoteSource,
+    private val mergeRequestRepository: MergeRequestRepository,
     private val discussionRepository: DiscussionRepository,
     private val mrFilter: MrFilter = DefaultMrFilter(),
     private val userFilter: UserFilter = BotUserFilter()
@@ -74,10 +75,11 @@ class GetReviewLeaderboard(
         fromDate: String? = null,
         toDate: String? = null,
         period: String? = null,
-        excludeUsers: Set<String> = emptySet()
+        excludeUsers: Set<String> = emptySet(),
+        includeUsers: Set<String> = emptySet()
     ): ReviewLeaderboardResult {
         val projectId = projectRepository.find(projectName).first().id
-        return invoke(projectId, fromDate, toDate, period, excludeUsers)
+        return invoke(projectId, fromDate, toDate, period, excludeUsers, includeUsers)
     }
 
     suspend operator fun invoke(
@@ -85,7 +87,8 @@ class GetReviewLeaderboard(
         fromDate: String? = null,
         toDate: String? = null,
         period: String? = null,
-        excludeUsers: Set<String> = emptySet()
+        excludeUsers: Set<String> = emptySet(),
+        includeUsers: Set<String> = emptySet()
     ): ReviewLeaderboardResult {
         L.info("Fetching merge requests for leaderboard...")
 
@@ -97,10 +100,19 @@ class GetReviewLeaderboard(
         val quantumEnd = periodEnd
 
         // Build combined user filter
-        val effectiveFilter = if (excludeUsers.isNotEmpty()) {
-            CompositeUserFilter(listOf(userFilter, BotUserFilter(excludeUsers)))
-        } else {
-            userFilter
+        val effectiveFilter = when {
+            includeUsers.isNotEmpty() -> {
+                val filters = mutableListOf<UserFilter>(WhitelistUserFilter(includeUsers))
+                filters.add(userFilter)
+                if (excludeUsers.isNotEmpty()) {
+                    filters.add(BotUserFilter(excludeUsers))
+                }
+                CompositeUserFilter(filters)
+            }
+            excludeUsers.isNotEmpty() -> {
+                CompositeUserFilter(listOf(userFilter, BotUserFilter(excludeUsers)))
+            }
+            else -> userFilter
         }
 
         // Fetch all MRs in period
@@ -125,7 +137,7 @@ class GetReviewLeaderboard(
 
         // Process MRs in parallel
         val results = mergeRequests.asFlow()
-            .concurrentMap(concurrency = 4) { mr ->
+            .concurrentMapWithProgress(concurrency = 4, total = mergeRequests.size, logInterval = 50) { mr ->
                 processMergeRequest(projectId, mr)
             }
             .toList()
@@ -326,10 +338,10 @@ class GetReviewLeaderboard(
         mr: MergeRequest
     ): MrProcessingResult = coroutineScope {
         val discussionsDeferred = async {
-            runCatching { discussionRepository.getMrDiscussions(projectId, mr.iid) }.getOrNull() ?: emptyList()
+            runCatching { discussionRepository.getMrDiscussions(projectId, mr.iid, mr.state.name.lowercase()) }.getOrNull() ?: emptyList()
         }
         val approvalsDeferred = async {
-            runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid) }.getOrNull()
+            runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid, mr.state.name.lowercase()) }.getOrNull()
         }
 
         val mrCreatedAt = parseDateTime(mr.createdAt) ?: LocalDateTime.now()

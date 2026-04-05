@@ -3,6 +3,7 @@ package com.suenara.gitlabstats
 import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.repository.commit.CommitRemoteSource
 import com.suenara.gitlabstats.repository.commit.CommitRepository
+import com.suenara.gitlabstats.repository.discussion.DiscussionLocalSource
 import com.suenara.gitlabstats.repository.discussion.DiscussionRemoteSource
 import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.event.UserEventRemoteSource
@@ -11,6 +12,7 @@ import com.suenara.gitlabstats.repository.group.GroupDataMapper
 import com.suenara.gitlabstats.repository.group.GroupLocalSource
 import com.suenara.gitlabstats.repository.group.GroupRemoteSource
 import com.suenara.gitlabstats.repository.group.GroupRepository
+import com.suenara.gitlabstats.repository.mergerequest.ApprovalLocalSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestLocalSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
@@ -52,7 +54,8 @@ class RepositoryFactory(private val api: GitlabApi) {
     val mergeRequestRepository: MergeRequestRepository
         get() = MergeRequestRepository(
             remoteSource = MergeRequestRemoteSource(api),
-            localSource = MergeRequestLocalSource.create()
+            localSource = MergeRequestLocalSource.create(),
+            approvalLocalSource = ApprovalLocalSource.create()
         )
 
     val noteRepository: NoteRepository
@@ -65,6 +68,9 @@ class RepositoryFactory(private val api: GitlabApi) {
         get() = CommitRepository(CommitRemoteSource(api))
 
     val discussionRepository: DiscussionRepository
-        get() = DiscussionRepository(DiscussionRemoteSource(api))
+        get() = DiscussionRepository(
+            remoteSource = DiscussionRemoteSource(api),
+            localSource = DiscussionLocalSource.create()
+        )
 
 }

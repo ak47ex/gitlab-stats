@@ -4,6 +4,7 @@ import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.model.Note
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
+import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.note.NoteRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
@@ -11,7 +12,7 @@ import com.suenara.gitlabstats.repository.user.UserRepository
 class GetCommentsStats(
     private val userRepository: UserRepository,
     private val projectRepository: ProjectRepository,
-    private val mergeRequestRepository: MergeRequestRemoteSource,
+    private val mergeRequestRepository: MergeRequestRepository,
     private val noteRepository: NoteRepository,
 ) {
     suspend operator fun invoke(

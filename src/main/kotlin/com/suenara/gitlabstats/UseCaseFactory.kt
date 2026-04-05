@@ -47,7 +47,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
         get() = GetCommentsStats(
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
-            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.mergeRequestRepository,
             repositoryFactory.noteRepository
         )
 
@@ -55,7 +55,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
         get() = GetMrStatsByAuthor(
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
-            repositoryFactory.mergeRequestRepository.remoteSource
+            repositoryFactory.mergeRequestRepository
         )
 
     val getUserEvents: GetUserEvents
@@ -92,7 +92,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
         get() = GetFullUserStats(
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
-            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.mergeRequestRepository,
             repositoryFactory.discussionRepository
         )
 
@@ -100,7 +100,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
         return GetFullUserStats(
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
-            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.mergeRequestRepository,
             repositoryFactory.discussionRepository,
             userFilter = userFilter
         )
@@ -120,7 +120,7 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
         get() = GetReviewLeaderboard(
             repositoryFactory.userRepository,
             repositoryFactory.projectRepository,
-            repositoryFactory.mergeRequestRepository.remoteSource,
+            repositoryFactory.mergeRequestRepository,
             repositoryFactory.discussionRepository
         )
 

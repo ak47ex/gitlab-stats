@@ -433,10 +433,143 @@
         }
       ],
       "relations": []
+    },
+    {
+      "id": "9:5859163780950753547",
+      "lastPropertyId": "8:4089345010170200888",
+      "name": "MergeRequestCache",
+      "properties": [
+        {
+          "id": "1:8479879335263818698",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:8562902134879953972",
+          "name": "mrId",
+          "indexId": "3:704865347851550886",
+          "type": 6,
+          "flags": 40
+        },
+        {
+          "id": "3:8014567169803803707",
+          "name": "projectId",
+          "type": 6
+        },
+        {
+          "id": "4:3230357828744254616",
+          "name": "iid",
+          "type": 6
+        },
+        {
+          "id": "5:4502885431725495943",
+          "name": "authorId",
+          "type": 6
+        },
+        {
+          "id": "6:7137251734649982435",
+          "name": "mrState",
+          "type": 9
+        },
+        {
+          "id": "7:473562883565518111",
+          "name": "mrJson",
+          "type": 9
+        },
+        {
+          "id": "8:4089345010170200888",
+          "name": "cachedAt",
+          "type": 6
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "10:2779571758470665538",
+      "lastPropertyId": "6:2107958108494557659",
+      "name": "MrApprovalCache",
+      "properties": [
+        {
+          "id": "1:1532460687464638207",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:4644914894907460002",
+          "name": "mrId",
+          "indexId": "4:3772242278794740965",
+          "type": 6,
+          "flags": 40
+        },
+        {
+          "id": "3:3621836175732420871",
+          "name": "projectId",
+          "type": 6
+        },
+        {
+          "id": "4:1893087252740231902",
+          "name": "mrState",
+          "type": 9
+        },
+        {
+          "id": "5:7371597306378733941",
+          "name": "approvalJson",
+          "type": 9
+        },
+        {
+          "id": "6:2107958108494557659",
+          "name": "cachedAt",
+          "type": 6
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "11:5364322968064476838",
+      "lastPropertyId": "6:7278516924162047004",
+      "name": "MrDiscussionsCache",
+      "properties": [
+        {
+          "id": "1:5470882449589716694",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:3808944828294942507",
+          "name": "mrId",
+          "indexId": "5:8869710753657849410",
+          "type": 6,
+          "flags": 40
+        },
+        {
+          "id": "3:7151459528564192013",
+          "name": "projectId",
+          "type": 6
+        },
+        {
+          "id": "4:692136851853264553",
+          "name": "mrState",
+          "type": 9
+        },
+        {
+          "id": "5:6949132930851643070",
+          "name": "discussionsJson",
+          "type": 9
+        },
+        {
+          "id": "6:7278516924162047004",
+          "name": "cachedAt",
+          "type": 6
+        }
+      ],
+      "relations": []
     }
   ],
-  "lastEntityId": "8:6213575513549332307",
-  "lastIndexId": "2:7304531547717548353",
+  "lastEntityId": "11:5364322968064476838",
+  "lastIndexId": "5:8869710753657849410",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
   "modelVersion": 5,

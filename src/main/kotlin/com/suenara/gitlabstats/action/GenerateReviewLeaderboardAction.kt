@@ -2,8 +2,6 @@ package com.suenara.gitlabstats.action
 
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
-import com.suenara.gitlabstats.usecase.BotUserFilter
-import com.suenara.gitlabstats.usecase.CompositeUserFilter
 import kotlinx.serialization.json.*
 
 /**
@@ -46,6 +44,11 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
             ?.mapNotNull { (it as? JsonPrimitive)?.content }
             ?.toSet() ?: emptySet()
 
+        // Parse users whitelist
+        val includeUsers = (declaration["users"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.toSet() ?: emptySet()
+
         val projectId = when (val projectValue = project) {
             is JsonPrimitive -> {
                 if (projectValue.isString) {
@@ -59,7 +62,7 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
 
         // Collect leaderboard stats
         val getReviewLeaderboard = useCaseFactory.getReviewLeaderboard
-        val result = getReviewLeaderboard(projectId, fromDate, toDate, period, excludeUsers)
+        val result = getReviewLeaderboard(projectId, fromDate, toDate, period, excludeUsers, includeUsers)
 
         // Generate HTML
         val title = actionName ?: "Code Review Leaderboard"
