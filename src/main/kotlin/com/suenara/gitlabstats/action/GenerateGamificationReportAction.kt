@@ -2,6 +2,9 @@ package com.suenara.gitlabstats.action
 
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
+import com.suenara.gitlabstats.model.DateRange
+import com.suenara.gitlabstats.model.ReportCategory
+import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
 import kotlinx.serialization.json.*
@@ -15,6 +18,7 @@ import java.time.LocalDate
  *   "action": "generate_gamification_report",
  *   "name": "Gamification Report",
  *   "project": "project-name" or 123,
+ *   "project_name": "Android App",  // optional display name for navigation
  *   "from_date": "2024-03-01",
  *   "to_date": "2024-03-31",
  *   "output": "gamification-report",
@@ -23,8 +27,14 @@ import java.time.LocalDate
  */
 class GenerateGamificationReportAction(
     private val useCaseFactory: UseCaseFactory
-) : Action {
+) : ReportGeneratingAction {
     override val name: String = "generate_gamification_report"
+
+    private var reportRegistry: ReportRegistry? = null
+
+    override fun setReportRegistry(registry: ReportRegistry) {
+        this.reportRegistry = registry
+    }
 
     override suspend fun run(declaration: JsonObject) {
         val actionName = declaration["name"]?.jsonPrimitive?.content
@@ -37,6 +47,7 @@ class GenerateGamificationReportAction(
         val fromDate = declaration["from_date"]?.jsonPrimitive?.content
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "gamification-report"
+        val projectName = declaration["project_name"]?.jsonPrimitive?.content
 
         // Parse exclude_users list
         val excludeUsers = (declaration["exclude_users"] as? JsonArray)
@@ -86,6 +97,21 @@ class GenerateGamificationReportAction(
         L.info("Generating gamification report...")
         val title = actionName ?: "Gamification Report"
         useCaseFactory.generateGamificationReport(output, stats, questStatuses, teamAchievements, title, dateRange)
+
+        // Register report in registry
+        val reportDateRange = dateRange?.let { DateRange(it.first, it.second) }
+        val projectDisplayName = projectName ?: "Project $projectId"
+
+        reportRegistry?.register(
+            name = title,
+            actionType = name,
+            outputFileName = output,
+            projectIds = listOf(projectId),
+            projectNames = mapOf(projectId to projectDisplayName),
+            dateRange = reportDateRange,
+            category = ReportCategory.GAMIFICATION,
+            excludeUsers = excludeUsers
+        )
 
         L.info("${actionName ?: name} done! Generated: reports/$output.html")
     }

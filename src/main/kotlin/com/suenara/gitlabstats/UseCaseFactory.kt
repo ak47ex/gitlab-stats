@@ -145,4 +145,23 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
     // Gamification Report
     val generateGamificationReport: GenerateGamificationReport
         get() = GenerateGamificationReport()
+
+    // Site Builder
+    val generateSiteIndex: GenerateSiteIndex
+        get() = GenerateSiteIndex()
+
+    val generateCommonPages: GenerateCommonPages
+        get() = GenerateCommonPages()
+
+    // Cross-Team Stats
+    val aggregateCrossTeamStats: AggregateCrossTeamStats
+        get() = AggregateCrossTeamStats(
+            repositoryFactory.userRepository,
+            repositoryFactory.projectRepository,
+            repositoryFactory.mergeRequestRepository,
+            repositoryFactory.discussionRepository
+        )
+
+    val generateCrossTeamHtml: GenerateCrossTeamHtml
+        get() = GenerateCrossTeamHtml()
 }

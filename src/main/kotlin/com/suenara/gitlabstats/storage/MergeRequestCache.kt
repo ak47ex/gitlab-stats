@@ -7,16 +7,21 @@ import io.objectbox.annotation.Unique
 /**
  * Cached merge request data with full JSON serialization.
  * Stores complete MR data for quick retrieval without API calls.
- * Key = mrId (GitLab MR id)
+ * Key = composite key (projectId_mrId) to ensure uniqueness per project
  */
 @Entity
 data class MergeRequestCache(
     @Id var id: Long = 0,                    // ObjectBox auto-generated
-    @Unique val mrId: Long,                  // GitLab MR id (unique key)
+    @Unique val compositeKey: String,        // Composite key: "${projectId}_$mrId"
+    val mrId: Long,                          // GitLab MR id
     val projectId: Long,
     val iid: Long,                           // MR iid within project
     val authorId: Long,
     var mrState: String,                     // "merged", "closed", "opened"
     var mrJson: String,                      // Serialized MergeRequest as JSON
     var cachedAt: Long                       // Timestamp when cached
-)
+) {
+    companion object {
+        fun createKey(projectId: Long, mrId: Long): String = "${projectId}_$mrId"
+    }
+}

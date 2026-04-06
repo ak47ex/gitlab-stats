@@ -195,7 +195,7 @@ class MergeRequestRepository(
     suspend fun getApprovalStatus(projectId: Long, mergeRequestIid: Long, mrState: String = "merged"): ApprovalStatus {
         // Try cache for merged/closed MRs
         if (mrState.lowercase() in listOf("merged", "closed")) {
-            approvalLocalSource?.getApprovalStatus(mergeRequestIid, mrState)?.let { cached ->
+            approvalLocalSource?.getApprovalStatus(projectId, mergeRequestIid, mrState)?.let { cached ->
                 return cached
             }
         }

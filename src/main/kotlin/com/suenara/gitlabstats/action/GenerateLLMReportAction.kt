@@ -3,6 +3,9 @@ package com.suenara.gitlabstats.action
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.llm.*
+import com.suenara.gitlabstats.model.DateRange
+import com.suenara.gitlabstats.model.ReportCategory
+import com.suenara.gitlabstats.storage.ReportRegistry
 import kotlinx.serialization.json.*
 import java.time.LocalDate
 
@@ -12,6 +15,8 @@ import java.time.LocalDate
  * JSON configuration:
  * {
  *   "action": "generate_llm_report",
+ *   "name": "AI Report",
+ *   "project_name": "Android App",  // optional display name for navigation
  *   "report_type": "weekly_summary" | "user_feedback" | "team_health" | "retrospective",
  *   "project": "project-name" or 123,
  *   "from_date": "2024-03-01",
@@ -28,8 +33,14 @@ import java.time.LocalDate
  */
 class GenerateLLMReportAction(
     private val useCaseFactory: UseCaseFactory
-) : Action {
+) : ReportGeneratingAction {
     override val name: String = "generate_llm_report"
+
+    private var reportRegistry: ReportRegistry? = null
+
+    override fun setReportRegistry(registry: ReportRegistry) {
+        this.reportRegistry = registry
+    }
 
     override suspend fun run(declaration: JsonObject) {
         val actionName = declaration["name"]?.jsonPrimitive?.content
@@ -44,6 +55,7 @@ class GenerateLLMReportAction(
         val fromDate = declaration["from_date"]?.jsonPrimitive?.content
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "llm-report"
+        val projectName = declaration["project_name"]?.jsonPrimitive?.content
 
         // Parse LLM config
         val llmConfigJson = declaration["llm"]?.jsonObject
@@ -125,6 +137,20 @@ class GenerateLLMReportAction(
             dateRange = dateRange,
             outputFileName = output,
             title = title
+        )
+
+        // Register report in registry
+        val reportDateRange = DateRange(dateRange.first, dateRange.second)
+        val projectDisplayName = projectName ?: "Project $projectId"
+
+        reportRegistry?.register(
+            name = title,
+            actionType = name,
+            outputFileName = output,
+            projectIds = listOf(projectId),
+            projectNames = mapOf(projectId to projectDisplayName),
+            dateRange = reportDateRange,
+            category = ReportCategory.LLM_REPORT
         )
 
         L.info("${actionName ?: name} done! Generated: ${file.absolutePath}")

@@ -62,9 +62,10 @@ class MergeRequestLocalSource private constructor(
      * Get cached MR as full model from JSON cache.
      * Returns null if not cached or expired (for opened MRs).
      */
-    fun getMrFromCache(mrId: Long, mrState: String): MergeRequest? {
+    fun getMrFromCache(projectId: Long, mrId: Long, mrState: String): MergeRequest? {
         return store.callInReadTx {
-            val cached = mrCacheStore.query(MergeRequestCache_.mrId.equal(mrId))
+            val compositeKey = MergeRequestCache.createKey(projectId, mrId)
+            val cached = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique() ?: return@callInReadTx null
 
@@ -110,6 +111,7 @@ class MergeRequestLocalSource private constructor(
     fun putMrToCache(mr: MergeRequest) {
         store.callInTx {
             val now = System.currentTimeMillis()
+            val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
 
             val mrJson = try {
                 json.encodeToString(mr)
@@ -117,7 +119,7 @@ class MergeRequestLocalSource private constructor(
                 return@callInTx // Can't serialize, skip caching
             }
 
-            val existing = mrCacheStore.query(MergeRequestCache_.mrId.equal(mr.id))
+            val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -130,6 +132,7 @@ class MergeRequestLocalSource private constructor(
                 }
             } else {
                 MergeRequestCache(
+                    compositeKey = compositeKey,
                     mrId = mr.id,
                     projectId = mr.projectId,
                     iid = mr.iid,
@@ -151,7 +154,8 @@ class MergeRequestLocalSource private constructor(
      */
     fun putMrToCacheIfAbsent(mr: MergeRequest) {
         store.callInTx {
-            val existing = mrCacheStore.query(MergeRequestCache_.mrId.equal(mr.id))
+            val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
+            val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -165,6 +169,7 @@ class MergeRequestLocalSource private constructor(
                 }
 
                 val cacheEntry = MergeRequestCache(
+                    compositeKey = compositeKey,
                     mrId = mr.id,
                     projectId = mr.projectId,
                     iid = mr.iid,

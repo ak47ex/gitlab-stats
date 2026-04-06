@@ -29,9 +29,10 @@ class DiscussionLocalSource private constructor(
      * Returns null if not cached or expired.
      * mrState should be "merged", "closed", or "opened"
      */
-    fun getMrDiscussions(mrId: Long, mrState: String): List<Discussion>? {
+    fun getMrDiscussions(projectId: Long, mrId: Long, mrState: String): List<Discussion>? {
         return store.callInReadTx {
-            val cachedData = cacheStore.query(MrDiscussionsCache_.mrId.equal(mrId))
+            val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
+            val cachedData = cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -55,6 +56,7 @@ class DiscussionLocalSource private constructor(
     fun putMrDiscussions(mrId: Long, projectId: Long, discussions: List<Discussion>, mrState: String) {
         store.callInTx {
             val now = System.currentTimeMillis()
+            val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
 
             // Serialize discussions to JSON
             val discussionsJson = try {
@@ -64,7 +66,7 @@ class DiscussionLocalSource private constructor(
             }
 
             // Find existing cache entry or create new one
-            val existing = cacheStore.query(MrDiscussionsCache_.mrId.equal(mrId))
+            val existing = cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -77,6 +79,7 @@ class DiscussionLocalSource private constructor(
                 }
             } else {
                 MrDiscussionsCache(
+                    compositeKey = compositeKey,
                     mrId = mrId,
                     projectId = projectId,
                     mrState = mrState,
@@ -92,9 +95,10 @@ class DiscussionLocalSource private constructor(
     /**
      * Check if discussions are cached for an MR.
      */
-    fun hasDiscussions(mrId: Long): Boolean {
+    fun hasDiscussions(projectId: Long, mrId: Long): Boolean {
         return store.callInReadTx {
-            cacheStore.query(MrDiscussionsCache_.mrId.equal(mrId))
+            val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
+            cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
                 .count() > 0
         }

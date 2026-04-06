@@ -29,9 +29,10 @@ class ApprovalLocalSource private constructor(
      * Returns null if not cached or expired.
      * mrState should be "merged", "closed", or "opened"
      */
-    fun getApprovalStatus(mrId: Long, mrState: String): ApprovalStatus? {
+    fun getApprovalStatus(projectId: Long, mrId: Long, mrState: String): ApprovalStatus? {
         return store.callInReadTx {
-            val cachedData = cacheStore.query(MrApprovalCache_.mrId.equal(mrId))
+            val compositeKey = MrApprovalCache.createKey(projectId, mrId)
+            val cachedData = cacheStore.query(MrApprovalCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -55,6 +56,7 @@ class ApprovalLocalSource private constructor(
     fun putApprovalStatus(mrId: Long, projectId: Long, approvalStatus: ApprovalStatus, mrState: String) {
         store.callInTx {
             val now = System.currentTimeMillis()
+            val compositeKey = MrApprovalCache.createKey(projectId, mrId)
 
             // Serialize to JSON
             val approvalJson = try {
@@ -64,7 +66,7 @@ class ApprovalLocalSource private constructor(
             }
 
             // Find existing cache entry or create new one
-            val existing = cacheStore.query(MrApprovalCache_.mrId.equal(mrId))
+            val existing = cacheStore.query(MrApprovalCache_.compositeKey.equal(compositeKey))
                 .build()
                 .findUnique()
 
@@ -77,6 +79,7 @@ class ApprovalLocalSource private constructor(
                 }
             } else {
                 MrApprovalCache(
+                    compositeKey = compositeKey,
                     mrId = mrId,
                     projectId = projectId,
                     mrState = mrState,
@@ -92,9 +95,10 @@ class ApprovalLocalSource private constructor(
     /**
      * Check if approvals are cached for an MR.
      */
-    fun hasApprovals(mrId: Long): Boolean {
+    fun hasApprovals(projectId: Long, mrId: Long): Boolean {
         return store.callInReadTx {
-            cacheStore.query(MrApprovalCache_.mrId.equal(mrId))
+            val compositeKey = MrApprovalCache.createKey(projectId, mrId)
+            cacheStore.query(MrApprovalCache_.compositeKey.equal(compositeKey))
                 .build()
                 .count() > 0
         }

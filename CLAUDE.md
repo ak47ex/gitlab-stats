@@ -171,12 +171,105 @@ Main.kt
 }
 ```
 
+## Система Site Builder
+
+Система для автоматической генерации статического сайта с навигацией по отчётам.
+
+### Компоненты
+
+- **ReportRegistry** — thread-safe хранилище метаданных отчётов (`storage/ReportRegistry.kt`)
+- **ReportMetadata** — модель данных отчёта с категориями, датами и проектами (`model/ReportMetadata.kt`)
+- **ReportGeneratingAction** — интерфейс для actions, генерирующих отчёты (`action/ReportGeneratingAction.kt`)
+- **CrossTeamResult** — модели для кросс-командной агрегации (`model/CrossTeamResult.kt`)
+
+### Actions
+
+#### build_site
+Генерация главной страницы сайта (index.html) и справочных страниц.
+```json
+{
+  "action": "build_site",
+  "site_title": "Mobile Team Statistics"
+}
+```
+**Параметры:**
+- `site_title` — заголовок сайта (опционально, по умолчанию "Team Statistics Portal")
+
+**Выходные файлы:**
+- `reports/index.html` — главная страница с навигацией по проектам
+- `reports/badges.html` — справочник бейджей (17 типов × 5 уровней)
+- `reports/quests.html` — справочник квестов
+- `reports/team-achievements.html` — справочник командных достижений
+
+#### aggregate_cross_team_stats
+Агрегация статистики по нескольким проектам с генерацией кросс-командного отчёта.
+```json
+{
+  "name": "Cross-Team Stats",
+  "action": "aggregate_cross_team_stats",
+  "projects": [
+    {"id": 32534, "name": "Android App"},
+    {"id": 32535, "name": "iOS"}
+  ],
+  "from_date": "2024-07-01",
+  "to_date": "2024-12-31",
+  "output": "cross-team-stats",
+  "exclude_users": ["bot-username"]
+}
+```
+**Параметры:**
+- `projects` — массив проектов с `id` и `name` (обязательно)
+- `from_date`, `to_date` — период (опционально)
+- `output` — имя файла без расширения
+- `exclude_users` — список username для исключения
+
+**Выходные файлы:**
+- `reports/$output.html` — кросс-командный отчёт с агрегированным лидербордом и сравнением команд
+
+### Параметр project_name
+
+Генерирующие отчёты actions поддерживают параметр `project_name` для отображения в навигации:
+```json
+{
+  "action": "generate_user_stats_report",
+  "project": 32534,
+  "project_name": "Android App",
+  ...
+}
+```
+Без `project_name` имя проекта получается из API GitLab.
+
+### Ключевые файлы
+
+- `usecase/GenerateSiteIndex.kt` — генератор index.html
+- `usecase/GenerateCommonPages.kt` — генератор справочных страниц
+- `usecase/AggregateCrossTeamStats.kt` — бизнес-логика кросс-командной агрегации
+- `usecase/GenerateCrossTeamHtml.kt` — генератор HTML для кросс-командных отчётов
+
 ## Выходные данные
 
 - **reviewers/** - CSV файлы со статистикой ревьюверов
 - **merge_requests/** - CSV файлы с информацией о merge requests
 - **reports/** - HTML отчеты и CSV файлы полной статистики
+  - `.registry.json` — метаданные всех отчётов (автоматически обновляется)
+  - `index.html` — главная страница сайта (если запущен `build_site`)
+  - `badges.html`, `quests.html`, `team-achievements.html` — справочники
 - **gitlab-db/** - локальный кэш ObjectBox (пользователи, проекты, группы)
+
+### Структура выходного сайта
+
+```
+reports/
+├── .registry.json              # Метаданные всех отчётов
+├── index.html                  # Главная страница с навигацией
+├── badges.html                 # Справочник бейджей (17 типов × 5 уровней)
+├── quests.html                 # Справочник квестов
+├── team-achievements.html      # Справочник командных достижений
+├── android-user-stats-full.html
+├── android-review-leaderboard-full.html
+├── ios-user-stats-full.html
+└── cross-team-stats.html       # Кросс-командный отчёт
+```
 
 ## Добавление нового Action
 

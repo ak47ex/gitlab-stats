@@ -140,6 +140,67 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 - `reports/<output>.html` — интерактивный HTML отчёт
 - `summary/<date> <output>.csv` — CSV сводка
 
+### build_site
+
+Генерация статического сайта с навигацией по всем отчётам. Должен запускаться после всех отчётов.
+
+```json
+{
+  "action": "build_site",
+  "site_title": "Mobile Team Statistics"
+}
+```
+
+**Параметры:**
+- `site_title` — заголовок сайта (опционально, по умолчанию "Team Statistics Portal")
+
+**Выходные файлы:**
+- `reports/index.html` — главная страница с навигацией по проектам
+- `reports/badges.html` — справочник бейджей (17 типов × 5 уровней)
+- `reports/quests.html` — справочник квестов
+- `reports/team-achievements.html` — справочник командных достижений
+
+### aggregate_cross_team_stats
+
+Агрегация статистики по нескольким проектам для сравнения команд.
+
+```json
+{
+  "name": "Cross-Team Stats",
+  "action": "aggregate_cross_team_stats",
+  "projects": [
+    {"id": 32534, "name": "Android App"},
+    {"id": 32535, "name": "iOS"}
+  ],
+  "from_date": "2024-07-01",
+  "to_date": "2024-12-31",
+  "output": "cross-team-stats",
+  "exclude_users": ["bot-username"]
+}
+```
+
+**Параметры:**
+- `projects` — массив объектов с `id` (ID проекта) и `name` (отображаемое имя)
+- `from_date`, `to_date` — период (опционально, по умолчанию весь период данных)
+- `output` — имя файла без расширения
+- `exclude_users` — список username для исключения
+
+**Выходные файлы:**
+- `reports/<output>.html` — кросс-командный отчёт с агрегированным лидербордом и сравнением команд
+
+### Общий параметр project_name
+
+Все генерирующие отчёты actions поддерживают параметр `project_name` для задания отображаемого имени проекта в навигации:
+
+```json
+{
+  "action": "generate_user_stats_report",
+  "project": 32534,
+  "project_name": "Android App",
+  ...
+}
+```
+
 ### print_reviewers
 
 Статистика по аппрувам ревьюверов.
@@ -250,6 +311,38 @@ src/main/kotlin/com/suenara/gitlabstats/
 - **reviewers/** — CSV файлы со статистикой ревьюверов
 - **merge_requests/** — CSV файлы с информацией о merge requests
 - **reports/** — HTML отчёты и CSV файлы полной статистики
+  - `.registry.json` — метаданные всех отчётов
+  - `index.html` — главная страница сайта (если запущен `build_site`)
+  - `badges.html`, `quests.html`, `team-achievements.html` — справочники
+
+### Структура выходного сайта
+
+```
+reports/
+├── .registry.json              # Метаданные всех отчётов
+├── index.html                  # Главная страница с навигацией
+├── badges.html                 # Справочник бейджей (17 типов × 5 уровней)
+├── quests.html                 # Справочник квестов
+├── team-achievements.html      # Справочник командных достижений
+├── android-user-stats-full.html
+├── android-review-leaderboard-full.html
+├── ios-user-stats-full.html
+└── cross-team-stats.html       # Кросс-командный отчёт
+```
+
+## Автоматическая генерация отчётов
+
+Используйте скрипт `generate-monthly-report.sh` для автоматической генерации отчётов за последний месяц:
+
+```bash
+./generate-monthly-report.sh --url https://gitlab.company.com --token glpat-xxxxx
+```
+
+Скрипт автоматически:
+- Рассчитывает период последнего полного месяца
+- Подставляет текущую дату
+- Генерирует отчёты и сайт
+- Выводит путь к `reports/index.html` для просмотра
 
 Формат CSV для ревьюверов:
 ```

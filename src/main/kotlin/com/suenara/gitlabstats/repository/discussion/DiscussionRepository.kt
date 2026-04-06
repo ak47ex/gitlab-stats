@@ -6,7 +6,7 @@ class DiscussionRepository(
 ) {
     suspend fun getMrDiscussions(projectId: Long, mergeRequestIid: Long, mrState: String = "merged"): List<com.suenara.gitlabstats.model.Discussion> {
         // Try to get from cache first
-        localSource?.getMrDiscussions(mergeRequestIid, mrState)?.let { cached ->
+        localSource?.getMrDiscussions(projectId, mergeRequestIid, mrState)?.let { cached ->
             return cached
         }
 
