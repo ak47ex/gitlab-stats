@@ -36,19 +36,19 @@ class MergeRequestRepository(
             }
         }
 
-        // For query.state = ALL: try to load merged MRs from cache (they are 95%+ of all MRs)
-        if (query.state == MergeRequest.State.ALL) {
+        // Кеш для ALL-state запросов используется только без фильтров дат.
+        // При наличии фильтров дат:
+        // 1. Кеш может быть неполным (отсутствуют новые MR)
+        // 2. Кеш содержит только merged MR, пропуская opened/closed
+        // 3. Ранний возврат из кеша блокирует обновление данных через API
+        if (query.state == MergeRequest.State.ALL
+            && query.createdAfter == null
+            && query.createdBefore == null
+        ) {
             val cachedMerged = tryGetFromCache(projectId, MergeRequest.State.MERGED)
             if (cachedMerged != null && cachedMerged.isNotEmpty()) {
-                L.debug("Using cached merged MRs for ALL query: ${cachedMerged.size}")
-                // Apply query filters to cached data
-                val filtered = applyQueryFilters(cachedMerged, query)
-                // Note: this returns only merged MRs from cache, not opened/closed
-                // For full accuracy, we'd need to also fetch opened/closed from API
-                // But for most use cases, merged MRs are sufficient and much faster
-                if (filtered.isNotEmpty()) {
-                    return filtered
-                }
+                L.debug("Using cached merged MRs for ALL query (no date filters): ${cachedMerged.size}")
+                return cachedMerged
             }
         }
 
