@@ -2,6 +2,7 @@ package com.suenara.gitlabstats.model
 
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /**
  * Raw statistics for a single reviewer with date-tracked data.
@@ -16,6 +17,15 @@ data class ReviewerStats(
     val authorIdsReviewed: Set<Long>,       // Unique authors reviewed
     val dailyActivity: Map<LocalDate, Int>, // Activity by date
     val firstCommentTimes: List<Duration>,  // Time from MR creation to first comment
+    // Late-night activity counter (see LATE_NIGHT_HOUR_START), kept separate from
+    // dailyActivity since that Map<LocalDate, Int> loses time-of-day and is read in
+    // 20+ places (StreakCalculator, Quest.kt, CalculateDeveloperXP, ...) - same pattern
+    // as GetFullUserStats.ActivityType (commit "Add table sorting, search, activity types...").
+    val lateNightActivityCount: Int = 0,
+    // Sum, per MR the reviewer was active in, of the span between their first and last
+    // activity there - counting comments, threads and approvals alike, not just comments.
+    // In hours. Backs the MARATHON_RUNNER badge.
+    val totalMrEngagementHours: Double = 0.0,
     // Date-tracked data for quantum calculations
     val datedApproves: List<DatedActivity>,     // Approves with dates
     val datedThreads: List<DatedActivity>,      // Threads with dates
@@ -23,6 +33,8 @@ data class ReviewerStats(
     val datedDetailedComments: List<DatedActivity>, // Detailed comments with dates
     val datedMrActivity: List<DatedMrActivity>, // MR activity with dates
     val datedAuthorActivity: List<DatedAuthorActivity>, // Author reviews with dates
+    val datedLateNightActivity: List<DatedActivity> = emptyList(), // Late-night hits with dates, for quantum recalculation
+    val datedMrActivitySpan: List<DatedMrActivitySpan> = emptyList(), // Per-MR first/last activity timestamp, for quantum recalculation
 )
 
 /**
@@ -47,6 +59,17 @@ data class DatedMrActivity(
 data class DatedAuthorActivity(
     val authorId: Long,
     val date: LocalDate
+)
+
+/**
+ * A single reviewer activity timestamp within one MR, filed under [date] for quantum-period
+ * filtering. Multiple entries per MR are reduced to a first/last span when recomputing
+ * MARATHON_RUNNER's metric for a quantum (see GetReviewLeaderboard.calculateQuantumEntries).
+ */
+data class DatedMrActivitySpan(
+    val mrId: Long,
+    val date: LocalDate,
+    val dateTime: LocalDateTime
 )
 
 /**
@@ -268,7 +291,7 @@ enum class Badge(
         id = "night_owl",
         displayName = "Ночная сова",
         icon = "🦉",
-        description = "Активность после 22:00 (если есть данные о времени)",
+        description = "Активностей с 22:00 до 6:00 (по времени сервера GitLab)",
         easterEgg = "\"Burn the midnight oil\" - Поговорка",
         levels = listOf(
             BadgeLevel(1, "Сова", 10.0, "🦉"),
@@ -285,12 +308,16 @@ enum class Badge(
         icon = "💎",
         description = "Соотношение тредов к комментариям (много тредов)",
         easterEgg = "\"Perfect is the enemy of good\" - Вольтер",
+        // Thresholds fitted to the observed distribution (609 records, four teams, 05.08.2026):
+        // median 0.33, p90 0.63, max 0.87 - so 58% of people reach L1 and 4% reach L5. The metric
+        // cannot exceed 1.0 by construction (every thread contributes at least one comment), which
+        // is why the original 1.5-5.0 range awarded this badge to nobody.
         levels = listOf(
-            BadgeLevel(1, "Старательный", 1.5, "💎"),
-            BadgeLevel(2, "Дотошный", 2.0, "💎💎"),
-            BadgeLevel(3, "Перфекционист", 3.0, "💎💎💎"),
-            BadgeLevel(4, "Хирург", 4.0, "🔬"),
-            BadgeLevel(5, "Ювелир", 5.0, "💍")
+            BadgeLevel(1, "Старательный", 0.3, "💎"),
+            BadgeLevel(2, "Дотошный", 0.4, "💎💎"),
+            BadgeLevel(3, "Перфекционист", 0.5, "💎💎💎"),
+            BadgeLevel(4, "Хирург", 0.6, "🔬"),
+            BadgeLevel(5, "Ювелир", 0.7, "💍")
         )
     ),
 
@@ -344,12 +371,16 @@ enum class Badge(
         icon = "🐱",
         description = "Ревью MR от множества разных авторов (diversity × coverage)",
         easterEgg = "\"Curiosity killed the cat, but satisfaction brought it back\"",
+        // Thresholds fitted to the observed distribution (613 records, four teams, 05.08.2026):
+        // median 0.12, p90 1.26, max 5.58 - so 34% of people reach L1 and 2% reach L5. The metric
+        // multiplies two percentages and divides by 100, so the original 500-5000 range was two
+        // orders of magnitude above anything achievable and awarded this badge to nobody.
         levels = listOf(
-            BadgeLevel(1, "Котёнок", 500.0, "🐱"),
-            BadgeLevel(2, "Исследователь", 1000.0, "🐱🐱"),
-            BadgeLevel(3, "Любопытный", 2000.0, "😺"),
-            BadgeLevel(4, "Детектив", 3500.0, "🕵️"),
-            BadgeLevel(5, "Шерлок", 5000.0, "🔍🐱")
+            BadgeLevel(1, "Котёнок", 0.3, "🐱"),
+            BadgeLevel(2, "Исследователь", 0.6, "🐱🐱"),
+            BadgeLevel(3, "Любопытный", 1.0, "😺"),
+            BadgeLevel(4, "Детектив", 2.0, "🕵️"),
+            BadgeLevel(5, "Шерлок", 3.0, "🔍🐱")
         )
     ),
 

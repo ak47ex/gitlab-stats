@@ -4,8 +4,10 @@ import com.suenara.gitlabstats.model.CrossTeamResult
 import com.suenara.gitlabstats.model.TeamComparisonStats
 import com.suenara.gitlabstats.model.TopPerformerByCategory
 import com.suenara.gitlabstats.model.CrossTeamLeaderboardEntry
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.HtmlFormatting.formatDuration
+import com.suenara.gitlabstats.usecase.html.ReportStyles
 import java.io.File
-import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.*
@@ -37,25 +39,14 @@ class GenerateCrossTeamHtml {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette(accent = "#ba68c8")}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             padding: 20px;
         }
 
-        .back-link {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            color: #4fc3f7;
-            text-decoration: none;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-        .back-link:hover { text-decoration: underline; }
+        ${ReportStyles.BACK_LINK_CSS}
 
         .container { max-width: 1400px; margin: 0 auto; }
 
@@ -80,18 +71,7 @@ class GenerateCrossTeamHtml {
             max-width: 1400px;
             margin: 0 auto 30px;
         }
-        .summary-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 15px;
-        }
-        .summary-card {
-            background: rgba(255,255,255,0.05);
-            border-radius: 12px;
-            padding: 20px;
-            text-align: center;
-            border: 1px solid rgba(255,255,255,0.1);
-        }
+        ${ReportStyles.SUMMARY_SECTION_CSS}
         .summary-card.highlight {
             background: linear-gradient(135deg, rgba(186, 104, 200, 0.15) 0%, rgba(124, 77, 255, 0.15) 100%);
             border-color: rgba(186, 104, 200, 0.3);
@@ -101,12 +81,6 @@ class GenerateCrossTeamHtml {
             font-weight: bold;
             color: #ba68c8;
         }
-        .summary-label {
-            font-size: 12px;
-            color: #888;
-            margin-top: 4px;
-        }
-
         /* Section titles */
         .section-title {
             font-size: 20px;
@@ -123,48 +97,19 @@ class GenerateCrossTeamHtml {
             overflow-x: auto;
             margin-bottom: 30px;
         }
-        .leaderboard-table {
-            width: 100%;
-            border-collapse: collapse;
-            background: rgba(255,255,255,0.03);
-            border-radius: 16px;
-            overflow: hidden;
-            min-width: 900px;
-        }
-        .leaderboard-table th {
-            background: rgba(255,255,255,0.05);
-            padding: 15px 12px;
-            text-align: left;
-            font-size: 11px;
-            text-transform: uppercase;
-            color: #888;
-            border-bottom: 1px solid rgba(255,255,255,0.1);
-        }
+        ${ReportStyles.LEADERBOARD_TABLE_CSS}
         .leaderboard-table td {
             padding: 15px 12px;
             border-bottom: 1px solid rgba(255,255,255,0.05);
-        }
-        .leaderboard-table tr:hover {
-            background: rgba(255,255,255,0.03);
         }
         .leaderboard-table tr.top-3 {
             background: rgba(186, 104, 200, 0.05);
         }
 
-        .position {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: bold;
-            font-size: 14px;
-        }
+        ${ReportStyles.POSITION_BADGE_CSS}
         .position.gold { background: linear-gradient(135deg, #ffd700, #ff8c00); color: #000; }
         .position.silver { background: linear-gradient(135deg, #c0c0c0, #a0a0a0); color: #000; }
         .position.bronze { background: linear-gradient(135deg, #cd7f32, #a0522d); color: #fff; }
-        .position.normal { background: rgba(255,255,255,0.1); color: #888; }
 
         .user-cell {
             display: flex;
@@ -463,20 +408,4 @@ class GenerateCrossTeamHtml {
         </div>
         """
     }
-
-    private fun formatDuration(duration: Duration): String {
-        val hours = duration.toHours()
-        return when {
-            hours < 1 -> "${duration.toMinutes()}м"
-            hours < 24 -> "${hours}ч"
-            else -> "${hours / 24}д ${hours % 24}ч"
-        }
-    }
-
-    private fun escapeHtml(text: String): String = text
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;")
 }

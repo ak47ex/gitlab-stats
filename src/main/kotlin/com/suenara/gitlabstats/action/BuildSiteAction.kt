@@ -20,6 +20,8 @@ import java.io.File
  * - badges.html with badge reference
  * - quests.html with quest reference
  * - team-achievements.html with team achievements reference
+ * - a "jump to another report" dropdown injected into every report file already written
+ *   by the other actions (see [com.suenara.gitlabstats.usecase.InjectReportNavigation])
  *
  * Note: Cross-team reports are added by aggregate_cross_team_stats action.
  */
@@ -54,6 +56,11 @@ class BuildSiteAction(
         // Generate common pages
         L.info("Generating common reference pages...")
         useCaseFactory.generateCommonPages()
+
+        // Inject cross-report navigation into already generated report pages. Must run
+        // after all other actions (registry is only complete at this point).
+        L.info("Injecting cross-report navigation...")
+        useCaseFactory.injectReportNavigation(registry)
 
         L.info("Site built successfully! Open reports/index.html to view.")
     }

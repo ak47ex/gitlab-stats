@@ -1,27 +1,28 @@
 package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.DeveloperXP
+import com.suenara.gitlabstats.model.QuestPeriod
 import com.suenara.gitlabstats.model.TeamAchievementStatus
 import com.suenara.gitlabstats.model.TeamAchievementsResult
+import com.suenara.gitlabstats.model.UserQuest
 import com.suenara.gitlabstats.model.UserQuestStatus
+import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.ReportScripts
+import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.StreakCalculator
 import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.*
+import java.util.Locale
 
 /**
  * Generates a comprehensive gamification report with XP, levels, quests, and team achievements.
+ *
+ * Also optionally generates a standalone profile page per player (see [invoke] `generateProfiles`
+ * and [generateProfilePage]) - plan warm-yawning-kazoo.md, priority 3.2.
  */
 class GenerateGamificationReport {
-
-    private val httpClient = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build()
 
     suspend operator fun invoke(
         fileName: String,
@@ -29,34 +30,69 @@ class GenerateGamificationReport {
         questStatuses: List<UserQuestStatus>,
         teamAchievements: TeamAchievementsResult,
         title: String = "Gamification Report",
-        dateRange: Pair<LocalDate, LocalDate>? = null
+        dateRange: Pair<LocalDate, LocalDate>? = null,
+        generateProfiles: Boolean = false
     ) {
         val xpCalculator = CalculateDeveloperXP()
         val userXps = stats.associateWith { xpCalculator(it) }
-
-        val html = generateHtml(title, stats, userXps, questStatuses, teamAchievements, dateRange)
-        val file = File("reports/$fileName.html")
-        file.parentFile.mkdirs()
-        file.writeText(html)
-    }
-
-    private fun generateHtml(
-        title: String,
-        stats: Collection<GetFullUserStats.UserFullStats>,
-        userXps: Map<GetFullUserStats.UserFullStats, DeveloperXP>,
-        questStatuses: List<UserQuestStatus>,
-        teamAchievements: TeamAchievementsResult,
-        dateRange: Pair<LocalDate, LocalDate>?
-    ): String {
-        val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
 
         val (startDate, endDate) = dateRange ?: run {
             val allDates = stats.flatMap { it.dailyActivity.keys }
             (allDates.minOrNull() ?: LocalDate.now().minusMonths(1)) to (allDates.maxOrNull() ?: LocalDate.now())
         }
 
-        val sortedStats = stats.sortedByDescending { userXps[it]?.xp ?: 0 }
+        val html = generateHtml(fileName, title, stats, userXps, questStatuses, teamAchievements, startDate to endDate, generateProfiles)
+        val file = File("reports/$fileName.html")
+        file.parentFile.mkdirs()
+        file.writeText(html)
+
+        if (generateProfiles) {
+            for (userStats in stats) {
+                val xp = userXps[userStats] ?: continue
+                val questStatus = questStatuses.find { it.user.id == userStats.user.id }
+                val profileHtml = generateProfilePage(fileName, title, userStats, xp, questStatus, startDate to endDate)
+                val profileFile = File("reports/${profileFileName(fileName, userStats.user.username)}.html")
+                profileFile.parentFile.mkdirs()
+                profileFile.writeText(profileHtml)
+            }
+        }
+    }
+
+    /**
+     * Builds the profile page file name for a given player, without extension.
+     *
+     * Prefixed with the parent report's [fileName] so profiles from different reports (e.g. two
+     * projects, or "full period" vs "last month" runs of the same project) never collide - two
+     * gamification reports for the same project overwrite the same profile otherwise.
+     *
+     * GitLab usernames may contain dots and dashes (both allowed here), but are not guaranteed to
+     * be a safe plain file name in general - sanitizing keeps the result matching
+     * `InjectReportNavigation.SAFE_OUTPUT_NAME` (td-014) so a profile could be linked from the
+     * cross-report navigation menu if it were ever registered there.
+     */
+    private fun profileFileName(reportFileName: String, username: String): String {
+        val sanitizedUsername = username.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return "$reportFileName-profile-$sanitizedUsername"
+    }
+
+    private fun generateHtml(
+        fileName: String,
+        title: String,
+        stats: Collection<GetFullUserStats.UserFullStats>,
+        userXps: Map<GetFullUserStats.UserFullStats, DeveloperXP>,
+        questStatuses: List<UserQuestStatus>,
+        teamAchievements: TeamAchievementsResult,
+        dateRange: Pair<LocalDate, LocalDate>,
+        generateProfiles: Boolean
+    ): String {
+        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
+        val (startDate, endDate) = dateRange
+
+        // Username breaks ties so players with equal XP keep a stable order (td-010).
+        val sortedStats = stats.sortedWith(
+            compareByDescending<GetFullUserStats.UserFullStats> { userXps[it]?.xp ?: 0L }
+                .thenBy { it.user.username }
+        )
 
         return """
 <!DOCTYPE html>
@@ -66,14 +102,13 @@ class GenerateGamificationReport {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_SOFT_CSS}
             padding: 20px;
         }
+        ${ReportStyles.BACK_LINK_CSS}
         h1 { text-align: center; margin-bottom: 10px; color: #4fc3f7; }
         .subtitle { text-align: center; color: #888; margin-bottom: 30px; }
 
@@ -213,14 +248,11 @@ class GenerateGamificationReport {
             background-size: cover;
             background-position: center;
         }
-        .player-avatar img {
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            object-fit: cover;
-        }
+        ${ReportStyles.avatarImgCss(".player-avatar")}
         .player-info { flex: 1; }
         .player-name { color: #fff; font-weight: bold; font-size: 16px; }
+        .player-name-link { color: inherit; text-decoration: none; }
+        .player-name-link:hover { text-decoration: underline; color: #4fc3f7; }
         .player-username { color: #888; font-size: 13px; }
         .player-class {
             display: inline-flex;
@@ -325,6 +357,7 @@ class GenerateGamificationReport {
     </style>
 </head>
 <body>
+    <a href="index.html" class="back-link">← На главную</a>
     <h1>$title</h1>
     <p class="subtitle">${displayFormatter.format(startDate)} — ${displayFormatter.format(endDate)} • ${stats.size} игроков</p>
 
@@ -334,7 +367,8 @@ class GenerateGamificationReport {
         <div class="section-title">🏆 Лидерборд</div>
         <div class="leaderboard-grid">
             ${sortedStats.mapIndexed { index, userStats ->
-                generatePlayerCard(index + 1, userStats, userXps[userStats]!!, questStatuses.find { it.user.id == userStats.user.id })
+                val profileHref = if (generateProfiles) "${profileFileName(fileName, userStats.user.username)}.html" else null
+                generatePlayerCard(index + 1, userStats, userXps[userStats]!!, questStatuses.find { it.user.id == userStats.user.id }, profileHref)
             }.joinToString("\n")}
         </div>
     </div>
@@ -386,7 +420,8 @@ class GenerateGamificationReport {
         rank: Int,
         stats: GetFullUserStats.UserFullStats,
         xp: DeveloperXP,
-        questStatus: UserQuestStatus?
+        questStatus: UserQuestStatus?,
+        profileHref: String?
     ): String {
         val initials = stats.user.name.split(" ").map { it.first() }.take(2).joinToString("")
         val rankClass = when (rank) {
@@ -411,7 +446,10 @@ class GenerateGamificationReport {
             <div class="player-header">
                 <div class="player-avatar">${generateAvatarHtml(stats.user.avatarUrl, initials)}</div>
                 <div class="player-info">
-                    <div class="player-name">${escapeHtml(stats.user.name)}</div>
+                    <div class="player-name">${
+                        if (profileHref != null) """<a href="${escapeHtml(profileHref)}" class="player-name-link">${escapeHtml(stats.user.name)}</a>"""
+                        else escapeHtml(stats.user.name)
+                    }</div>
                     <div class="player-username">@${escapeHtml(stats.user.username)}</div>
                     <div class="player-class" style="background: ${xp.developerClass.color}33; color: ${xp.developerClass.color}">
                         ${xp.developerClass.icon} ${xp.developerClass.displayName}
@@ -494,48 +532,366 @@ class GenerateGamificationReport {
         """
     }
 
-    private fun generateAvatarHtml(avatarUrl: String?, initials: String): String {
-        if (avatarUrl.isNullOrBlank() || avatarUrl == "null") {
-            return initials
+    /**
+     * Standalone page for a single player: level/class progress, quests, a values-only
+     * contribution breakdown (no formulas/weights, see [ReportStyles] comment convention and
+     * `scoreBreakdownTooltip` in GenerateUserStatsHtml.kt for the established pattern), and an
+     * in-period activity trend built from [GetFullUserStats.UserFullStats.dailyActivityByType].
+     *
+     * Not registered in [com.suenara.gitlabstats.storage.ReportRegistry] - see the doc comment
+     * on [invoke]'s `generateProfiles` parameter for why.
+     */
+    private fun generateProfilePage(
+        reportFileName: String,
+        reportTitle: String,
+        stats: GetFullUserStats.UserFullStats,
+        xp: DeveloperXP,
+        questStatus: UserQuestStatus?,
+        dateRange: Pair<LocalDate, LocalDate>
+    ): String {
+        val (startDate, endDate) = dateRange
+        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
+        val initials = stats.user.name.split(" ").map { it.first() }.take(2).joinToString("")
+        val maxStreak = StreakCalculator.calculateMaxStreak(stats.dailyActivity)
+        val currentStreak = StreakCalculator.calculateCurrentStreak(stats.dailyActivity, endDate)
+
+        val quests = questStatus?.quests.orEmpty()
+        // Group by period, then sort within a group by remaining progress (closest to
+        // completion first) - so a page with 10+ quests doesn't need scanning to find what
+        // is almost done. Quest id breaks ties for a reproducible order (td-010 pattern).
+        val questsByPeriod = quests
+            .groupBy { it.quest.period }
+            .toSortedMap(compareBy { it.ordinal })
+
+        return """
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(stats.user.name)} - $reportTitle</title>
+    <style>
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
+        body {
+            ${ReportStyles.BODY_SOFT_CSS}
+            padding: 20px;
+        }
+        ${ReportStyles.BACK_LINK_CSS}
+        .profile-container { max-width: 900px; margin: 0 auto; }
+        .profile-header {
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 16px;
+            padding: 25px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .profile-avatar {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #4fc3f7 0%, #7c4dff 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 28px;
+            font-weight: bold;
+            color: white;
+            flex-shrink: 0;
+            background-size: cover;
+            background-position: center;
+        }
+        ${ReportStyles.avatarImgCss(".profile-avatar")}
+        .profile-name { font-size: 26px; font-weight: bold; color: #fff; }
+        .profile-username { color: #888; font-size: 14px; margin-top: 4px; }
+        .profile-class {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 12px;
+            border-radius: 12px;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+        .profile-class-desc { color: #888; font-size: 12px; margin-top: 6px; }
+
+        .section {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 16px;
+            padding: 25px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .section-title {
+            font-size: 18px;
+            color: #fff;
+            margin-bottom: 18px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
         }
 
-        return try {
-            val request = HttpRequest.newBuilder()
-                .uri(URI.create(avatarUrl))
-                .timeout(java.time.Duration.ofSeconds(5))
-                .GET()
-                .build()
+        .level-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-bottom: 10px;
+        }
+        .level-number { font-size: 32px; font-weight: bold; color: #4fc3f7; }
+        .level-xp { color: #888; font-size: 13px; }
+        .level-progress {
+            height: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 5px;
+            overflow: hidden;
+        }
+        .level-progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #4fc3f7, #7c4dff);
+            border-radius: 5px;
+        }
+        .level-next { text-align: right; font-size: 12px; color: #666; margin-top: 6px; }
 
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
+        .breakdown-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 12px;
+        }
+        .breakdown-item {
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 10px;
+            padding: 14px;
+            text-align: center;
+        }
+        .breakdown-value { font-size: 20px; font-weight: bold; color: #4fc3f7; }
+        .breakdown-label { font-size: 11px; color: #888; margin-top: 4px; }
 
-            if (response.statusCode() == 200 && response.body().isNotEmpty()) {
-                val base64 = Base64.getEncoder().encodeToString(response.body())
-                val mimeType = detectMimeType(response.body())
-                """<img src="data:$mimeType;base64,$base64" alt="$initials" onerror="this.parentElement.innerText='$initials'"/>"""
-            } else {
-                initials
+        .quest-period-title {
+            font-size: 13px;
+            color: #888;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin: 16px 0 8px;
+        }
+        .quest-period-title:first-child { margin-top: 0; }
+        .quest-list { display: flex; flex-direction: column; gap: 8px; }
+        .quest-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .quest-row.completed { background: rgba(76, 175, 80, 0.1); border-color: rgba(76, 175, 80, 0.25); }
+        .quest-icon { font-size: 20px; flex-shrink: 0; }
+        .quest-info { flex: 1; min-width: 0; }
+        .quest-name { color: #fff; font-size: 14px; font-weight: bold; }
+        .quest-desc { color: #888; font-size: 12px; margin-top: 2px; }
+        .quest-progress-track {
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 6px;
+        }
+        .quest-progress-bar { height: 100%; border-radius: 3px; background: #4fc3f7; }
+        .quest-row.completed .quest-progress-bar { background: #4CAF50; }
+        .quest-progress-text { flex-shrink: 0; font-size: 12px; color: #888; min-width: 70px; text-align: right; }
+
+        .trend-wrapper { overflow-x: auto; }
+        .trend-chart { display: block; }
+        .trend-note { font-size: 12px; color: #666; margin-top: 10px; }
+
+        ${ReportStyles.TOOLTIP_BASE_CSS}
+            max-width: 260px;
+        }
+    </style>
+</head>
+<body>
+    <div class="profile-container">
+        <a href="$reportFileName.html" class="back-link">← К лидерборду ($reportTitle)</a>
+
+        <div class="profile-header">
+            <div class="profile-avatar">${generateAvatarHtml(stats.user.avatarUrl, initials)}</div>
+            <div>
+                <div class="profile-name">${escapeHtml(stats.user.name)}</div>
+                <div class="profile-username">@${escapeHtml(stats.user.username)}</div>
+                <div class="profile-class" style="background: ${xp.developerClass.color}33; color: ${xp.developerClass.color}">
+                    ${xp.developerClass.icon} ${xp.developerClass.displayName}
+                </div>
+                <div class="profile-class-desc">${escapeHtml(xp.developerClass.description)}</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <div class="section-title">⭐ Уровень</div>
+            <div class="level-header">
+                <div>
+                    <span class="level-number">${xp.level}</span>
+                    <span style="color: #666; font-size: 14px;"> уровень</span>
+                </div>
+                <div class="level-xp">${String.format("%,d", xp.xp)} XP</div>
+            </div>
+            <div class="level-progress">
+                <div class="level-progress-bar" style="width: ${String.format(Locale.US, "%.1f", xp.progressPercent)}%"></div>
+            </div>
+            <div class="level-next">${String.format("%,d", xp.xpToNextLevel)} XP до следующего уровня</div>
+        </div>
+
+        <div class="section">
+            <div class="section-title">📈 Из чего складывается вклад</div>
+            <div class="breakdown-grid">
+                ${generateBreakdownItem(stats.mrMerged.toString(), "MR вмёржено")}
+                ${generateBreakdownItem(stats.mrOpened.toString(), "MR открыто")}
+                ${generateBreakdownItem(stats.locTotal.toString(), "Строк кода (LOC)")}
+                ${generateBreakdownItem(stats.threads.toString(), "Тредов поставлено")}
+                ${generateBreakdownItem(stats.threadsReceivedOnMr.toString(), "Тредов получено")}
+                ${generateBreakdownItem(stats.approves.toString(), "Аппрувы")}
+                ${generateBreakdownItem(stats.comments.toString(), "Комментарии")}
+                ${generateBreakdownItem("$currentStreak / $maxStreak", "Streak (текущий / макс.)")}
+                ${generateBreakdownItem(String.format(Locale.US, "%.1f", stats.qualityScore), "Quality score")}
+            </div>
+        </div>
+
+        <div class="section">
+            <div class="section-title">🎯 Квесты (${quests.count { it.completed }}/${quests.size} выполнено)</div>
+            ${questsByPeriod.entries.joinToString("\n") { (period, periodQuests) ->
+                """
+                <div class="quest-period-title">${questPeriodLabel(period)}</div>
+                <div class="quest-list">
+                    ${periodQuests
+                        .sortedWith(compareByDescending<UserQuest> { it.progress }.thenBy { it.quest.id })
+                        .joinToString("\n") { generateQuestRow(it) }}
+                </div>
+                """
+            }}
+        </div>
+
+        ${generateActivityTrendSection(stats, startDate, endDate)}
+    </div>
+
+    <script>
+        ${ReportScripts.TOOLTIP_HANDLER_JS}
+    </script>
+</body>
+</html>
+        """.trimIndent()
+    }
+
+    private fun generateBreakdownItem(value: String, label: String): String = """
+        <div class="breakdown-item">
+            <div class="breakdown-value">$value</div>
+            <div class="breakdown-label">${escapeHtml(label)}</div>
+        </div>
+    """
+
+    private fun questPeriodLabel(period: QuestPeriod): String = when (period) {
+        QuestPeriod.DAILY -> "Ежедневные"
+        QuestPeriod.WEEKLY -> "Еженедельные"
+        QuestPeriod.MONTHLY -> "Ежемесячные"
+        QuestPeriod.ONE_TIME -> "Разовые"
+    }
+
+    private fun generateQuestRow(userQuest: UserQuest): String {
+        val progressPercent = (userQuest.progress * 100).toInt().coerceIn(0, 100)
+        return """
+        <div class="quest-row ${if (userQuest.completed) "completed" else ""}">
+            <div class="quest-icon">${userQuest.quest.icon}</div>
+            <div class="quest-info">
+                <div class="quest-name">${escapeHtml(userQuest.quest.name)}</div>
+                <div class="quest-desc">${escapeHtml(userQuest.quest.description)}</div>
+                <div class="quest-progress-track">
+                    <div class="quest-progress-bar" style="width: $progressPercent%"></div>
+                </div>
+            </div>
+            <div class="quest-progress-text">${if (userQuest.completed) "Выполнено" else escapeHtml(userQuest.progressText)}</div>
+        </div>
+        """
+    }
+
+    /**
+     * In-period activity trend: weekly totals of the same activity kinds already tracked in
+     * [GetFullUserStats.UserFullStats.dailyActivityByType], rendered as a plain SVG bar chart
+     * (no external charting library - see CLAUDE.md).
+     *
+     * This is *not* the cross-period dynamics called out as unavailable in the task (that would
+     * need comparable data from other report runs, which this generator does not read - reports/
+     * and summary/ are write-only, see plan warm-yawning-kazoo.md priority 1.3). It only shows how
+     * the developer's own activity moved week to week *inside* the current report's date range,
+     * which is data this generator already has.
+     */
+    private fun generateActivityTrendSection(
+        stats: GetFullUserStats.UserFullStats,
+        startDate: LocalDate,
+        endDate: LocalDate
+    ): String {
+        if (stats.dailyActivityByType.isEmpty()) return ""
+
+        // Align to Monday-started weeks, same alignment GenerateUserStatsHtml.generateCalendar
+        // uses for its heatmap, so week boundaries read the same way across reports.
+        var weekStart = startDate
+        while (weekStart.dayOfWeek.value != 1) {
+            weekStart = weekStart.minusDays(1)
+        }
+
+        data class Week(val start: LocalDate, val end: LocalDate, val total: Int)
+
+        val weeks = mutableListOf<Week>()
+        var current = weekStart
+        while (!current.isAfter(endDate)) {
+            val weekEnd = current.plusDays(6)
+            var total = 0
+            var day = current
+            while (!day.isAfter(weekEnd) && !day.isAfter(endDate)) {
+                // Real events only: the remaining ActivityType values label those same events a
+                // second time for quest windows, so summing everything inflates the bars.
+                // See ActivityType.countsTowardDailyTotal.
+                total += stats.dailyActivityByType[day]
+                    ?.filterKeys { it.countsTowardDailyTotal }
+                    ?.values?.sum() ?: 0
+                day = day.plusDays(1)
             }
-        } catch (e: Exception) {
-            initials
+            weeks.add(Week(current, minOf(weekEnd, endDate), total))
+            current = current.plusWeeks(1)
         }
-    }
 
-    private fun detectMimeType(data: ByteArray): String {
-        return when {
-            data.size >= 8 && data[0] == 0x89.toByte() && data[1] == 0x50.toByte() -> "image/png"
-            data.size >= 3 && data[0] == 0xFF.toByte() && data[1] == 0xD8.toByte() -> "image/jpeg"
-            data.size >= 6 && data[0] == 'G'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/gif"
-            data.size >= 4 && data[0] == 'R'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/webp"
-            else -> "image/png"
-        }
-    }
+        if (weeks.all { it.total == 0 }) return ""
 
-    private fun escapeHtml(text: String): String {
-        return text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&#39;")
+        val maxTotal = weeks.maxOf { it.total }.coerceAtLeast(1)
+        val weekFormatter = DateTimeFormatter.ofPattern("dd.MM")
+        val barWidth = 28
+        val gap = 10
+        val chartHeight = 100
+        val width = weeks.size * (barWidth + gap) + gap
+
+        val bars = weeks.mapIndexed { index, week ->
+            val barHeight = (week.total.toFloat() / maxTotal * (chartHeight - 20)).coerceAtLeast(if (week.total > 0) 3f else 0f)
+            val x = gap + index * (barWidth + gap)
+            val y = chartHeight - barHeight
+            val tooltip = "${weekFormatter.format(week.start)} - ${weekFormatter.format(week.end)}: ${week.total} активностей"
+            """
+            <g data-tooltip="$tooltip">
+                <rect x="$x" y="${y.toInt()}" width="$barWidth" height="${barHeight.toInt().coerceAtLeast(1)}" rx="3" fill="#4fc3f7"/>
+                <text x="${x + barWidth / 2}" y="${chartHeight + 14}" text-anchor="middle" font-size="9" fill="#888">${weekFormatter.format(week.start)}</text>
+            </g>
+            """
+        }.joinToString("\n")
+
+        return """
+        <div class="section">
+            <div class="section-title">📊 Динамика активности за период (по неделям)</div>
+            <div class="trend-wrapper">
+                <svg class="trend-chart" viewBox="0 0 $width ${chartHeight + 24}" width="$width" height="${chartHeight + 24}">
+                    $bars
+                </svg>
+            </div>
+            <div class="trend-note">Учитываются созданные треды, открытые и вмёрженные MR за каждую неделю отчётного периода.</div>
+        </div>
+        """
     }
 }

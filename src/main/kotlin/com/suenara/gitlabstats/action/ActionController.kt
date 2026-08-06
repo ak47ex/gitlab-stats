@@ -24,21 +24,63 @@ class ActionController(
         }
     }
 
-    suspend fun run(declaration: JsonArray) {
+    /**
+     * Runs every declared action concurrently, isolating failures so one bad entry cannot
+     * take the batch down.
+     *
+     * @return the number of actions that failed. Callers should surface a non-zero result
+     *   to the exit code: with failures isolated, a partial run otherwise looks exactly
+     *   like a complete one from the outside.
+     */
+    suspend fun run(declaration: JsonArray): Int {
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<String>()
         declaration.jsonArray.asFlow()
-            .concurrentMap {
-                val name = it.jsonObject.getValue("action").jsonPrimitive.content
-                val action = actions[name]
-                if (action != null) {
-                    // Ensure registry is set for report-generating actions
-                    if (action is ReportGeneratingAction && reportRegistry != null) {
-                        action.setReportRegistry(reportRegistry)
+            .concurrentMap { element ->
+                // Actions run concurrently through flatMapMerge, where one thrown exception
+                // cancels every sibling. A single bad date or a full cache database used to
+                // cost the whole batch: 22 of 27 reports were lost that way while each of
+                // them could have completed. The whole body is guarded, parsing included -
+                // a config entry without an "action" field would otherwise take the batch
+                // down before the guard is even reached.
+                try {
+                    val name = element.jsonObject.getValue("action").jsonPrimitive.content
+                    val action = actions[name]
+                    if (action != null) {
+                        // Ensure registry is set for report-generating actions
+                        if (action is ReportGeneratingAction && reportRegistry != null) {
+                            action.setReportRegistry(reportRegistry)
+                        }
+                        action.run(element.jsonObject)
+                    } else {
+                        L.warn("Unsupported action \"$name\"")
                     }
-                    action.run(it.jsonObject)
-                } else {
-                    L.warn("Unsupported action \"$name\"")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // Cooperative cancellation must keep propagating, otherwise structured
+                    // concurrency breaks.
+                    throw e
+                } catch (e: Throwable) {
+                    val label = actionLabel(element)
+                    failures += label
+                    L.error("Action \"$label\" failed: ${e.message}", e)
                 }
             }
             .collect()
+
+        if (failures.isNotEmpty()) {
+            L.warn("Failed actions (${failures.size}): ${failures.joinToString(", ")}")
+        }
+        return failures.size
+    }
+
+    /**
+     * Best-effort label for logging. Must not throw: it runs while handling another
+     * failure, and a malformed "name" would otherwise mask the original error.
+     */
+    private fun actionLabel(element: kotlinx.serialization.json.JsonElement): String {
+        return runCatching {
+            val obj = element.jsonObject
+            (obj["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                ?: (obj["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        }.getOrNull() ?: "<unparsable declaration>"
     }
 }

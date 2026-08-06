@@ -3,6 +3,19 @@ package com.suenara.gitlabstats.model
 /**
  * Developer class based on level.
  * Classes represent different stages of developer progression.
+ *
+ * minLevel thresholds fitted to the observed level distribution (614 records, four teams,
+ * snapshots April-August 2026, analyzed 05.08.2026):
+ * - top XP right now: 242105 -> level 16; team median: 26627 XP -> level 6;
+ * - XP growth rate: +76054 over ~6 months (118 days of snapshots) for the top performer;
+ * - projected top XP in ~6 months: ~318159 -> level 18.
+ * Distribution across 68 people at the old thresholds put the top four classes (SENIOR and
+ * above, minLevel 16/21/26/31) at 1/0/0/0 members - the same "unreachable badge" problem as
+ * CURIOUS_CAT (see ReviewLeaderboardStats.kt). Rebalanced so ARCHITECT is reachable by today's
+ * top performer and LEGEND becomes reachable in roughly six months, per product decision:
+ *   NOVICE 1 (2), INTERN 3 (17), JUNIOR 5 (15), MIDDLE 7 (19), SENIOR 10 (5),
+ *   TECHLEAD 12 (9), ARCHITECT 15 (1 - today's top), LEGEND 18 (0 now, ~6 months out).
+ * Revisit if the team's real XP spread shifts materially (e.g. after XPConfig tuning).
  */
 enum class DeveloperClass(
     val displayName: String,
@@ -11,14 +24,14 @@ enum class DeveloperClass(
     val color: String,
     val description: String
 ) {
-    NOVICE("Новичок", 1, "🌱", "#90CAF9", "Только начинаешь путь разработчика"),
-    INTERN("Стажёр", 3, "📖", "#80DEEA", "Изучаешь основы и набираешься опыта"),
-    JUNIOR("Джуниор", 6, "💻", "#A5D6A7", "Самостоятельно решаешь типовые задачи"),
-    MIDDLE("Мидл", 11, "🛠️", "#FFF59D", "Опытный разработчик, берёшь сложные задачи"),
-    SENIOR("Сеньор", 16, "🎯", "#FFCC80", "Эксперт, ментор и архитектор решений"),
-    TECHLEAD("Техлид", 21, "👑", "#EF9A9A", "Технический лидер команды"),
-    ARCHITECT("Архитектор", 26, "🏛️", "#CE93D8", "Проектируешь системы на высоком уровне"),
-    LEGEND("Легенда", 31, "⭐", "#FFD700", "Легенда разработки, вдохновляешь других");
+    NOVICE("Новичок", 1, "🌱", "#90CAF9", "Только начинаешь путь разработчика - каждый мастер был когда-то новичком"),
+    INTERN("Стажёр", 3, "📖", "#80DEEA", "Изучаешь основы и набираешься опыта - прогресс уже заметен"),
+    JUNIOR("Джуниор", 5, "💻", "#A5D6A7", "Самостоятельно решаешь типовые задачи - уверенный старт"),
+    MIDDLE("Мидл", 7, "🛠️", "#FFF59D", "Опытный разработчик, берёшь сложные задачи не моргнув глазом"),
+    SENIOR("Сеньор", 10, "🎯", "#FFCC80", "Эксперт, ментор и опора команды"),
+    TECHLEAD("Техлид", 12, "👑", "#EF9A9A", "Технический лидер команды - за тобой идут"),
+    ARCHITECT("Архитектор", 15, "🏛️", "#CE93D8", "Проектируешь системы на высоком уровне - вершина команды прямо сейчас"),
+    LEGEND("Легенда", 18, "⭐", "#FFD700", "Легенда разработки - о таких слагают тимлидские байки");
 
     companion object {
         /**
@@ -79,6 +92,13 @@ object XPConfig {
 
     // Bonus multiplier for high quality score
     const val QUALITY_BONUS_MULTIPLIER: Double = 50.0
+
+    // Sensitivity for qualityScore: threads received per merged MR at which quality hits 0.
+    // Tuned against real data (06.07.26, 4 teams): threads-per-MR median 0.96-2.14,
+    // observed max 8.47. Lower values collapse a third of a team onto 0 and lose all
+    // resolution there (N=3.0 zeroed 8 of 24 people on Android); 9.0 covers the observed
+    // range so nobody bottoms out. Revisit if the real spread shifts.
+    const val QUALITY_THREADS_PER_MR_SENSITIVITY: Double = 9.0
 
     // Bonus per streak day
     const val XP_PER_STREAK_DAY: Long = 20

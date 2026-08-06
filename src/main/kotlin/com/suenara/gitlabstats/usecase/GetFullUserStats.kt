@@ -3,6 +3,7 @@ package com.suenara.gitlabstats.usecase
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.model.User
+import com.suenara.gitlabstats.model.XPConfig
 import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
@@ -19,6 +20,35 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
+
+/**
+ * Kind of daily activity tracked alongside the plain [GetFullUserStats.UserFullStats.dailyActivity]
+ * counter. Kept as a separate breakdown (not a replacement) so the existing counter's consumers
+ * (StreakCalculator, Quest conditions, CalculateDeveloperXP, ...) are unaffected - see plan
+ * warm-yawning-kazoo.md, priority 2.3 "Отдельно по user stats report".
+ */
+/**
+ * Kinds of activity tracked per day.
+ *
+ * [countsTowardDailyTotal] separates two different things that live in this enum. The first three
+ * are distinct events, and their per-day counts add up to `dailyActivity[date]`. The rest are extra
+ * labels on those same events - a thread on someone else's MR is recorded as THREAD_CREATED and
+ * again as THREADS_ON_OTHERS_MR and COMMENT - because quests need to slice each of those counters
+ * to its own window (see CalculateQuests).
+ *
+ * So anything summing the breakdown to get "activity that day" must filter by this flag, or it
+ * double-counts: one such thread would otherwise read as three activities. Reading a single type by
+ * key, the way quests do, is unaffected.
+ */
+enum class ActivityType(val countsTowardDailyTotal: Boolean) {
+    THREAD_CREATED(true),
+    MR_OPENED(true),
+    MR_MERGED(true),
+    THREADS_ON_OTHERS_MR(false),
+    THREADS_RECEIVED(false),
+    APPROVE(false),
+    COMMENT(false)
+}
 
 /**
  * Collects comprehensive user statistics including:
@@ -140,6 +170,10 @@ class GetFullUserStats(
         // Thread-safe structures for parallel processing
         val mrThreadAuthors = ConcurrentHashMap<Long, MutableSet<Long>>()
         val mrThreadsReceived = ConcurrentHashMap<Long, MutableMap<Long, Long>>()
+        // Dates of threads received on each MR - lets the MR author's THREADS_RECEIVED daily
+        // breakdown attribute each thread to the day it was actually created, not the day the
+        // MR itself was merged (needed for the quality_master monthly quest, see CalculateQuests.kt).
+        val mrThreadDates = ConcurrentHashMap<Long, MutableList<LocalDate>>()
         val mrChangesCache = ConcurrentHashMap<Long, Long>()
         val smallMrThreshold = 50L
 
@@ -217,6 +251,13 @@ class GetFullUserStats(
                             val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
                             synchronized(commenterBuilder) {
                                 commenterBuilder.comments++
+                                // Approximated with the thread's own date, not each note's own
+                                // createdAt: replies in a discussion usually land the same day,
+                                // and this keeps the per-day breakdown consistent with how
+                                // threads/threadsOnOthersMr are already attributed below.
+                                threadDate?.toLocalDate()?.let { date ->
+                                    commenterBuilder.addActivityByType(date, ActivityType.COMMENT)
+                                }
                             }
                         }
                     }
@@ -225,14 +266,26 @@ class GetFullUserStats(
                     if (threadAuthorId != mr.author.id) {
                         synchronized(threadAuthorBuilder) {
                             threadAuthorBuilder.threadsOnOthersMr++
+                            threadDate?.toLocalDate()?.let { date ->
+                                threadAuthorBuilder.addActivityByType(date, ActivityType.THREADS_ON_OTHERS_MR)
+                            }
                         }
                         threadsReceivedCount[threadAuthorId] = threadsReceivedCount.getOrDefault(threadAuthorId, 0L) + 1
+                        threadDate?.toLocalDate()?.let { date ->
+                            mrThreadDates.getOrPut(result.mrIid) { mutableListOf() }.let { dates ->
+                                synchronized(dates) { dates.add(date) }
+                            }
+                        }
                     }
 
                     // Track daily activity
                     threadDate?.toLocalDate()?.let { date ->
                         synchronized(threadAuthorBuilder) {
                             threadAuthorBuilder.dailyActivity[date] = threadAuthorBuilder.dailyActivity.getOrDefault(date, 0) + 1
+                            threadAuthorBuilder.addActivityByType(date, ActivityType.THREAD_CREATED)
+                            if (threadDate.hour >= LATE_NIGHT_HOUR_START || threadDate.hour < LATE_NIGHT_HOUR_END) {
+                                threadAuthorBuilder.lateNightActivityCount++
+                            }
                         }
                     }
                 }
@@ -249,6 +302,11 @@ class GetFullUserStats(
             // Track files changed and LOC for MR author (parse from diff)
             result.mrWithChanges?.let { mrChanges ->
                 val authorBuilder = statsByUser.getOrPut(result.authorId) { UserStatsBuilder(result.authorId) }
+                // Sampled by merge date so loc_champion (CalculateQuests.kt) can sum only the
+                // LOC merged inside its monthly window, instead of the whole-period total.
+                val mergedDate = mr.mergedAt?.let {
+                    try { LocalDateTime.parse(it, isoFormatter).toLocalDate() } catch (e: Exception) { null }
+                }
 
                 // Cache changes count for later use
                 mrChanges.changesCount?.let { changes ->
@@ -264,6 +322,9 @@ class GetFullUserStats(
                     synchronized(authorBuilder) {
                         authorBuilder.locAdded += additions
                         authorBuilder.locDeleted += deletions
+                        mergedDate?.let { date ->
+                            authorBuilder.dailyLoc[date] = authorBuilder.dailyLoc.getOrDefault(date, 0L) + additions + deletions
+                        }
                     }
                 }
             }
@@ -289,6 +350,13 @@ class GetFullUserStats(
                 if (isSmallMr || hasThreadsInMr) {
                     val builder = statsByUser.getOrPut(approverId) { UserStatsBuilder(approverId) }
                     builder.approves++
+                    // No per-approver approve timestamp exists in the GitLab API response used
+                    // here (see td-017) - mr.updatedAt is an MR-level proxy, same approximation
+                    // GetReviewLeaderboard.kt already makes with ApprovalStatus.updatedAt.
+                    try {
+                        val approveDate = LocalDateTime.parse(mr.updatedAt, isoFormatter).toLocalDate()
+                        builder.addActivityByType(approveDate, ActivityType.APPROVE)
+                    } catch (e: Exception) { }
                 }
             }
         }
@@ -301,12 +369,14 @@ class GetFullUserStats(
             try {
                 val createdDate = LocalDateTime.parse(mr.createdAt, isoFormatter).toLocalDate()
                 authorBuilder.dailyActivity[createdDate] = authorBuilder.dailyActivity.getOrDefault(createdDate, 0) + 1
+                authorBuilder.addActivityByType(createdDate, ActivityType.MR_OPENED)
             } catch (e: Exception) { }
 
             if (mr.mergedAt != null) {
                 try {
                     val mergedDate = LocalDateTime.parse(mr.mergedAt, isoFormatter).toLocalDate()
                     authorBuilder.dailyActivity[mergedDate] = authorBuilder.dailyActivity.getOrDefault(mergedDate, 0) + 1
+                    authorBuilder.addActivityByType(mergedDate, ActivityType.MR_MERGED)
                 } catch (e: Exception) { }
             }
 
@@ -318,6 +388,11 @@ class GetFullUserStats(
                     val lifetimeHours = Duration.between(created, merged).toHours()
                     if (lifetimeHours >= 0) {
                         authorBuilder.mrLifetimes.add(lifetimeHours)
+                        // Sampled by merge date so speed_demon (CalculateQuests.kt) can average
+                        // only the samples that fall inside its weekly window, instead of the
+                        // whole-period average.
+                        val mergedDate = merged.toLocalDate()
+                        authorBuilder.datedMrLifetimeHours.getOrPut(mergedDate) { mutableListOf() }.add(lifetimeHours)
                     }
                 } catch (e: Exception) { }
             }
@@ -325,6 +400,9 @@ class GetFullUserStats(
             // Track threads received on this MR (for author)
             mrThreadsReceived[mr.iid]?.values?.sum()?.let { totalThreads ->
                 authorBuilder.threadsReceivedOnMr += totalThreads
+            }
+            mrThreadDates[mr.iid]?.forEach { date ->
+                authorBuilder.addActivityByType(date, ActivityType.THREADS_RECEIVED)
             }
         }
 
@@ -350,11 +428,19 @@ class GetFullUserStats(
                 filesChanged = builder.filesChanged,
                 locAdded = builder.locAdded,
                 locDeleted = builder.locDeleted,
-                dailyActivity = builder.dailyActivity.toMap()
+                dailyActivity = builder.dailyActivity.toMap(),
+                dailyActivityByType = builder.dailyActivityByType.mapValues { (_, byType) -> byType.toMap() },
+                lateNightActivityCount = builder.lateNightActivityCount,
+                dailyLoc = builder.dailyLoc.toMap(),
+                dailyMrLifetimeHours = builder.datedMrLifetimeHours.mapValues { (_, hours) -> hours.toList() }
             )
         }
             .filterNot { userFilter.shouldExclude(it.user) }  // Exclude bots from final output
-            .sortedByDescending { it.score }
+            // Username breaks ties so the order is reproducible: without it, people sharing
+            // a score swap places between runs on identical data (10 of 38 shared a score
+            // on real July data), which reads as a change that did not happen and makes
+            // generated reports impossible to compare.
+            .sortedWith(compareByDescending<UserFullStats> { it.score }.thenBy { it.user.username })
     }
 
     data class UserFullStats(
@@ -371,22 +457,39 @@ class GetFullUserStats(
         val filesChanged: Long,         // Number of files changed
         val locAdded: Long,             // Lines added (from diff)
         val locDeleted: Long,           // Lines deleted (from diff)
-        val dailyActivity: Map<LocalDate, Int>
+        val dailyActivity: Map<LocalDate, Int>,
+        // Same coverage as dailyActivity, broken down by activity kind - added for the
+        // calendar tooltip (see GenerateUserStatsHtml.generateCalendar). dailyActivity itself
+        // is left untouched: it has 20+ existing readers (StreakCalculator, Quest conditions,
+        // CalculateDeveloperXP, ...) that must keep working unchanged.
+        val dailyActivityByType: Map<LocalDate, Map<ActivityType, Int>> = emptyMap(),
+        // Count of thread-creation timestamps falling in the night window (see
+        // LATE_NIGHT_HOUR_START/END below) - backs the night_shift quest (model/Quest.kt).
+        // Only threads carry a parsed timestamp in this use case (MR opened/merged dates are
+        // tracked too, but re-deriving "late night" from them would count normal daytime work
+        // pushed at end-of-day as "night activity"); this mirrors the same restriction already
+        // applied to NIGHT_OWL in GetReviewLeaderboard.kt, which also only looks at review
+        // activity, not MR creation/merge time.
+        val lateNightActivityCount: Long = 0,
+        // LOC merged, keyed by merge date - backs loc_champion's monthly window (dailyActivityByType
+        // only holds Int counts, LOC needs a summable Long per day). Not read anywhere else.
+        val dailyLoc: Map<LocalDate, Long> = emptyMap(),
+        // MR lifetime samples (hours), keyed by merge date - backs speed_demon's weekly window,
+        // which averages rather than sums, so a plain counter would not do.
+        val dailyMrLifetimeHours: Map<LocalDate, List<Long>> = emptyMap()
     ) {
         val mrTotal: Long get() = mrOpened + mrMerged + mrClosed
         val locTotal: Long get() = locAdded + locDeleted
 
-        // Quality: ratio of LOC to threads received (higher = better code quality)
-        // Formula: 100 - (threadsReceived * sensitivity / locTotal * 100)
-        // Sensitivity 10 means: 1 thread per 10 LOC = 0% quality
-        // Sensitivity 50 means: 1 thread per 50 LOC = 0% quality (more forgiving)
-        // Using sensitivity 30 as baseline
+        // Quality: threads received per merged MR (lower = better code quality).
+        // Normalized against mrMerged instead of LOC - LOC volume must not affect quality.
+        // Formula: 100 - (threadsReceivedOnMr / mrMerged) / sensitivity * 100
+        // XPConfig.QUALITY_THREADS_PER_MR_SENSITIVITY threads per MR = 0 points, 0 threads = 100 points.
+        // With no merged MRs there's nothing to judge quality on, so the score is 0 (not 100).
         val qualityScore: Double get() {
-            if (locTotal == 0L) return if (threadsReceivedOnMr == 0L) 100.0 else 0.0
-            if (threadsReceivedOnMr == 0L) return 100.0
-            val sensitivity = 30.0 // 1 thread per 30 LOC = 0% quality
-            val ratio = threadsReceivedOnMr.toDouble() * sensitivity / locTotal.toDouble()
-            return (100.0 - ratio * 100.0).coerceIn(0.0, 100.0)
+            if (mrMerged == 0L) return 0.0
+            val ratio = threadsReceivedOnMr.toDouble() / mrMerged.toDouble()
+            return (100.0 - ratio / XPConfig.QUALITY_THREADS_PER_MR_SENSITIVITY * 100.0).coerceIn(0.0, 100.0)
         }
 
         // Score: merged MRs + threads + approves + quality bonus - lifetime penalty
@@ -411,5 +514,24 @@ class GetFullUserStats(
         var locDeleted: Long = 0
         val mrLifetimes: MutableList<Long> = mutableListOf()
         val dailyActivity: MutableMap<LocalDate, Int> = mutableMapOf()
+        val dailyActivityByType: MutableMap<LocalDate, MutableMap<ActivityType, Int>> = mutableMapOf()
+        var lateNightActivityCount: Long = 0
+        val dailyLoc: MutableMap<LocalDate, Long> = mutableMapOf()
+        val datedMrLifetimeHours: MutableMap<LocalDate, MutableList<Long>> = mutableMapOf()
+
+        /** Not synchronized itself - callers must hold the same lock they use for [dailyActivity]. */
+        fun addActivityByType(date: LocalDate, type: ActivityType) {
+            val byType = dailyActivityByType.getOrPut(date) { mutableMapOf() }
+            byType[type] = byType.getOrDefault(type, 0) + 1
+        }
+    }
+
+    companion object {
+        // Night window for the night_shift quest: 22:00 up to 05:59. Same bounds and same
+        // caveat as GetReviewLeaderboard.kt's NIGHT_OWL badge (not shared - that constant is
+        // private to a different class): parseDateTime/isoFormatter here also drop the offset,
+        // so these are UTC hours from the GitLab API response, not the developer's local time.
+        private const val LATE_NIGHT_HOUR_START = 22
+        private const val LATE_NIGHT_HOUR_END = 6
     }
 }

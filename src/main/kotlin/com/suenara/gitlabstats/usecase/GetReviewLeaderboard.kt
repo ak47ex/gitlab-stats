@@ -160,7 +160,8 @@ class GetReviewLeaderboard(
                                 ReviewerStatsBuilder(note.author.id)
                             }
 
-                            val noteDate = parseDate(note.createdAt)
+                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDate = noteDateTime?.toLocalDate()
                             if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                 builder.comments++
                                 builder.datedComments.add(DatedActivity(noteDate))
@@ -176,6 +177,7 @@ class GetReviewLeaderboard(
 
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                builder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
                             }
                         }
                     }
@@ -189,7 +191,8 @@ class GetReviewLeaderboard(
                             ReviewerStatsBuilder(threadAuthorId)
                         }
 
-                        val threadDate = parseDate(firstNote.createdAt)
+                        val threadDateTime = parseDateTime(firstNote.createdAt)
+                        val threadDate = threadDateTime?.toLocalDate()
                         if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
                             builder.threads++
                             builder.datedThreads.add(DatedActivity(threadDate))
@@ -197,6 +200,7 @@ class GetReviewLeaderboard(
                             builder.authorIdsReviewed.add(result.authorId)
                             builder.datedMrActivity.add(DatedMrActivity(result.mrIid, threadDate))
                             builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, threadDate))
+                            builder.recordNightOwlAndMarathonHit(threadDate, threadDateTime, result.mrIid)
 
                             // Count all notes in thread as comments
                             discussion.notes.forEach { note ->
@@ -205,7 +209,8 @@ class GetReviewLeaderboard(
                                         ReviewerStatsBuilder(note.author.id)
                                     }
 
-                                    val noteDate = parseDate(note.createdAt)
+                                    val noteDateTime = parseDateTime(note.createdAt)
+                                    val noteDate = noteDateTime?.toLocalDate()
                                     if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                         noteBuilder.comments++
                                         noteBuilder.datedComments.add(DatedActivity(noteDate))
@@ -221,13 +226,14 @@ class GetReviewLeaderboard(
 
                                         noteBuilder.dailyActivity[noteDate] =
                                             noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                        noteBuilder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
                                     }
                                 }
                             }
 
                             // Track time to first comment for thread author
                             if (firstNote.author.id == threadAuthorId) {
-                                val timeToComment = Duration.between(result.mrCreatedAt, parseDateTime(firstNote.createdAt))
+                                val timeToComment = Duration.between(result.mrCreatedAt, threadDateTime)
                                 if (!timeToComment.isNegative) {
                                     builder.firstCommentTimes.add(timeToComment)
                                 }
@@ -245,7 +251,8 @@ class GetReviewLeaderboard(
                     }
 
                     val approvedAt = result.approvalStatus.updatedAt
-                    val approveDate = parseDate(approvedAt)
+                    val approveDateTime = parseDateTime(approvedAt)
+                    val approveDate = approveDateTime?.toLocalDate()
 
                     if (approveDate != null && isInDateRange(approveDate, periodStart, periodEnd)) {
                         builder.approves++
@@ -256,6 +263,7 @@ class GetReviewLeaderboard(
                         builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, approveDate))
                         builder.dailyActivity[approveDate] =
                             builder.dailyActivity.getOrDefault(approveDate, 0) + 1
+                        builder.recordNightOwlAndMarathonHit(approveDate, approveDateTime, result.mrIid)
                     }
                 }
             }
@@ -282,7 +290,8 @@ class GetReviewLeaderboard(
             )
         }
             .filterNot { effectiveFilter.shouldExclude(it.user) }
-            .sortedByDescending { it.engagementScore }
+            // Username breaks ties so equal scores keep a stable order between runs (td-010).
+            .sortedWith(compareByDescending<ReviewLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         // Calculate quantum entries with proper recalculation
         val quantumMrCount = mergeRequests.count { mr ->
@@ -373,12 +382,16 @@ class GetReviewLeaderboard(
             authorIdsReviewed = builder.authorIdsReviewed.toSet(),
             dailyActivity = builder.dailyActivity.toMap(),
             firstCommentTimes = builder.firstCommentTimes.toList(),
+            lateNightActivityCount = builder.datedLateNightActivity.size,
+            totalMrEngagementHours = sumMrEngagementHours(builder.datedMrActivitySpan),
             datedApproves = builder.datedApproves.toList(),
             datedThreads = builder.datedThreads.toList(),
             datedComments = builder.datedComments.toList(),
             datedDetailedComments = builder.datedDetailedComments.toList(),
             datedMrActivity = builder.datedMrActivity.toList(),
-            datedAuthorActivity = builder.datedAuthorActivity.toList()
+            datedAuthorActivity = builder.datedAuthorActivity.toList(),
+            datedLateNightActivity = builder.datedLateNightActivity.toList(),
+            datedMrActivitySpan = builder.datedMrActivitySpan.toList()
         )
 
         return buildEntryFromStats(stats, totalMrCount, totalAuthorCount, periodEnd)
@@ -512,6 +525,18 @@ class GetReviewLeaderboard(
             badges.add(BadgeWithLevel(Badge.CURIOUS_CAT, curiousLevel, curiousScore))
         }
 
+        // Night Owl - activity count after LATE_NIGHT_HOUR_START
+        val nightOwlLevel = Badge.findLevel(Badge.NIGHT_OWL, stats.lateNightActivityCount.toDouble())
+        if (nightOwlLevel != null) {
+            badges.add(BadgeWithLevel(Badge.NIGHT_OWL, nightOwlLevel, stats.lateNightActivityCount.toDouble()))
+        }
+
+        // Marathon Runner - total time spent across MRs (first-to-last comment span, summed per MR)
+        val marathonLevel = Badge.findLevel(Badge.MARATHON_RUNNER, stats.totalMrEngagementHours)
+        if (marathonLevel != null) {
+            badges.add(BadgeWithLevel(Badge.MARATHON_RUNNER, marathonLevel, stats.totalMrEngagementHours))
+        }
+
         // Swiss Knife - balanced activity (all three: approves, threads, comments)
         if (stats.approves > 0 && stats.threads > 0 && stats.comments > 0) {
             val total = stats.approves + stats.threads + stats.comments
@@ -572,6 +597,11 @@ class GetReviewLeaderboard(
                     isInDateRange(date, quantumStart, quantumEnd)
                 }
 
+                val quantumLateNightActivity = entry.stats.datedLateNightActivity
+                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val quantumMrActivitySpan = entry.stats.datedMrActivitySpan
+                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+
                 // Create new stats for quantum period
                 val quantumStats = ReviewerStats(
                     user = entry.user,
@@ -583,18 +613,38 @@ class GetReviewLeaderboard(
                     authorIdsReviewed = quantumAuthorIds,
                     dailyActivity = quantumActivity,
                     firstCommentTimes = entry.stats.firstCommentTimes, // Keep original times
+                    lateNightActivityCount = quantumLateNightActivity.size,
+                    totalMrEngagementHours = sumMrEngagementHours(quantumMrActivitySpan),
                     datedApproves = entry.stats.datedApproves.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedThreads = entry.stats.datedThreads.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedComments = entry.stats.datedComments.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedDetailedComments = entry.stats.datedDetailedComments.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedMrActivity = entry.stats.datedMrActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                    datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
+                    datedLateNightActivity = quantumLateNightActivity,
+                    datedMrActivitySpan = quantumMrActivitySpan
                 )
 
                 buildEntryFromStats(quantumStats, quantumMrCount, quantumAuthorCount, quantumEnd)
             }
             .filter { it.stats.approves > 0 || it.stats.threads > 0 || it.stats.comments > 0 }
-            .sortedByDescending { it.engagementScore }
+            // Username breaks ties so equal scores keep a stable order between runs (td-010).
+            .sortedWith(compareByDescending<ReviewLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
+    }
+
+    /**
+     * Sums (last - first activity timestamp) per MR, in hours. Backs MARATHON_RUNNER: multiple
+     * timestamps for the same MR collapse to one span, so a reviewer active across N days on one
+     * MR contributes N*24h-ish once, not once per comment.
+     */
+    private fun sumMrEngagementHours(spans: List<DatedMrActivitySpan>): Double {
+        return spans.groupBy { it.mrId }
+            .values
+            .sumOf { perMr ->
+                val first = perMr.minOf { it.dateTime }
+                val last = perMr.maxOf { it.dateTime }
+                Duration.between(first, last).toMinutes() / 60.0
+            }
     }
 
     private fun calculateTeamStats(
@@ -672,9 +722,38 @@ class GetReviewLeaderboard(
         val datedDetailedComments: MutableList<DatedActivity> = mutableListOf()
         val datedMrActivity: MutableList<DatedMrActivity> = mutableListOf()
         val datedAuthorActivity: MutableList<DatedAuthorActivity> = mutableListOf()
+        // Raw per-activity timestamps backing NIGHT_OWL / MARATHON_RUNNER. Kept as flat lists
+        // (not pre-aggregated) so calculateQuantumEntries can filter by date and recompute the
+        // metric per quantum, same as every other dated* field above.
+        val datedLateNightActivity: MutableList<DatedActivity> = mutableListOf()
+        val datedMrActivitySpan: MutableList<DatedMrActivitySpan> = mutableListOf()
+
+        /**
+         * Records one activity (comment, thread or approval) for the two timestamp-based badges:
+         * counts it as late-night when it falls inside the night window, and always adds it to the
+         * per-MR span list. Does nothing when the timestamp could not be parsed.
+         */
+        fun recordNightOwlAndMarathonHit(date: LocalDate, dateTime: LocalDateTime?, mrId: Long) {
+            if (dateTime == null) return
+            if (dateTime.hour >= LATE_NIGHT_HOUR_START || dateTime.hour < LATE_NIGHT_HOUR_END) {
+                datedLateNightActivity.add(DatedActivity(date))
+            }
+            datedMrActivitySpan.add(DatedMrActivitySpan(mrId, date, dateTime))
+        }
     }
 
     companion object {
         private const val DETAILED_COMMENT_THRESHOLD = 150
+
+        // Late-night window for NIGHT_OWL: 22:00 up to 05:59. The upper bound matters - with
+        // only "hour >= 22" the deepest night would not count at all, so someone reviewing at
+        // 01:30 every night scored zero while a 22:05 commenter maxed the badge out.
+        //
+        // parseDateTime drops the offset and keeps the wall-clock value from the GitLab API
+        // response (typically UTC, "...Z" suffix). So these are UTC hours, not the reviewer's
+        // local hours - consistent with how the rest of the app already treats timestamps, but
+        // worth knowing when reading the numbers.
+        private const val LATE_NIGHT_HOUR_START = 22
+        private const val LATE_NIGHT_HOUR_END = 6
     }
 }

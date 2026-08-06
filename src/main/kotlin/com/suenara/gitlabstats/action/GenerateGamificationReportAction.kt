@@ -22,7 +22,8 @@ import java.time.LocalDate
  *   "from_date": "2024-03-01",
  *   "to_date": "2024-03-31",
  *   "output": "gamification-report",
- *   "exclude_users": ["bot-username"]
+ *   "exclude_users": ["bot-username"],
+ *   "generate_profiles": true  // optional, default false: also write a standalone page per player
  * }
  */
 class GenerateGamificationReportAction(
@@ -48,6 +49,9 @@ class GenerateGamificationReportAction(
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "gamification-report"
         val projectName = declaration["project_name"]?.jsonPrimitive?.content
+        // Off by default: dozens of extra files per run are not always wanted (see
+        // plan warm-yawning-kazoo.md, priority 3.2 / "Архитектурное требование").
+        val generateProfiles = declaration["generate_profiles"]?.jsonPrimitive?.booleanOrNull ?: false
 
         // Parse exclude_users list
         val excludeUsers = (declaration["exclude_users"] as? JsonArray)
@@ -82,7 +86,11 @@ class GenerateGamificationReportAction(
 
         // Calculate quests
         L.info("Calculating quests...")
-        val questStatuses = useCaseFactory.calculateQuests(stats)
+        // Anchor quest windows to the requested to_date rather than to whatever the data happens
+        // to contain: merge dates are not re-checked against the range, so one MR merged later
+        // would otherwise shift every window for every player.
+        val questPeriodEnd = toDate?.let { LocalDate.parse(it) }
+        val questStatuses = useCaseFactory.calculateQuests(stats, questPeriodEnd)
 
         // Calculate team achievements
         L.info("Calculating team achievements...")
@@ -94,11 +102,14 @@ class GenerateGamificationReportAction(
         } else null
 
         // Generate gamification report
-        L.info("Generating gamification report...")
+        L.info(if (generateProfiles) "Generating gamification report and player profiles..." else "Generating gamification report...")
         val title = actionName ?: "Gamification Report"
-        useCaseFactory.generateGamificationReport(output, stats, questStatuses, teamAchievements, title, dateRange)
+        useCaseFactory.generateGamificationReport(output, stats, questStatuses, teamAchievements, title, dateRange, generateProfiles)
 
-        // Register report in registry
+        // Report is registered but player profile pages are not (see
+        // GenerateGamificationReport.generateProfilePage doc comment): they are linked directly
+        // from this report's player cards instead, so dozens of per-player pages don't bloat the
+        // cross-report navigation menu injected into every other report by InjectReportNavigation.
         val reportDateRange = dateRange?.let { DateRange(it.first, it.second) }
         val projectDisplayName = projectName ?: "Project $projectId"
 

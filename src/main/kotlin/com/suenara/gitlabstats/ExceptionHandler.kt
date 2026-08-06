@@ -8,13 +8,11 @@ import kotlin.coroutines.CoroutineContext
 class ExceptionHandler : UncaughtExceptionHandler, CoroutineExceptionHandler {
     override fun uncaughtException(t: Thread, e: Throwable) {
         L.error("Exception handled in [${t.name}]", e)
-        e.printStackTrace()
     }
 
     override val key: CoroutineContext.Key<*> = CoroutineExceptionHandler
 
     override fun handleException(context: CoroutineContext, exception: Throwable) {
         L.error("Exception handled in ${context[CoroutineName]}", exception, context)
-        exception.printStackTrace()
     }
 }

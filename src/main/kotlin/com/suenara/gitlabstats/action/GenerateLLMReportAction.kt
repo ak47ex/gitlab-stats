@@ -111,7 +111,9 @@ class GenerateLLMReportAction(
 
         // Calculate quests
         L.info("Calculating quests...")
-        val questStatuses = useCaseFactory.calculateQuests(stats)
+        // Same reason as in GenerateGamificationReportAction: anchor the windows to the requested
+        // to_date, not to the latest date the data happens to contain.
+        val questStatuses = useCaseFactory.calculateQuests(stats, toDate?.let { LocalDate.parse(it) })
 
         // Calculate team achievements
         L.info("Calculating team achievements...")

@@ -220,7 +220,8 @@ class AggregateCrossTeamStats(
                 User(id = userId, username = "unknown", name = "Unknown", state = "active", avatarUrl = "", webUrl = "")
             }
             buildLeaderboardEntry(user, builder, totalMrCount, totalAuthorCount, periodEnd, projectId, projectName)
-        }.sortedByDescending { it.engagementScore }
+            // Username breaks ties so equal scores stay in a stable order (td-010).
+        }.sortedWith(compareByDescending<CrossTeamLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         return ProjectStatsResult(
             projectId = projectId,
@@ -372,7 +373,8 @@ class AggregateCrossTeamStats(
                 }
                 combined
             }
-        }.sortedByDescending { it.engagementScore }
+            // Username breaks ties so equal scores stay in a stable order (td-010).
+        }.sortedWith(compareByDescending<CrossTeamLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         // Assign positions
         return aggregated.mapIndexed { index, entry -> entry.copy(position = index + 1) }
@@ -416,7 +418,8 @@ class AggregateCrossTeamStats(
                 avgStreak = avgStreak,
                 activeReviewers = stats.entries.size
             )
-        }.sortedByDescending { it.teamScore }
+            // Team name breaks ties so equal scores stay in a stable order (td-010).
+        }.sortedWith(compareByDescending<TeamComparisonStats> { it.teamScore }.thenBy { it.projectName })
     }
 
     private fun findTopPerformers(

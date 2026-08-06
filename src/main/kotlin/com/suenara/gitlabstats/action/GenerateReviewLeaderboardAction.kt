@@ -5,6 +5,7 @@ import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
 import com.suenara.gitlabstats.model.ReportCategory
 import com.suenara.gitlabstats.storage.ReportRegistry
+import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
 import java.time.LocalDate
 
@@ -21,7 +22,9 @@ import java.time.LocalDate
  *   "to_date": "2024-03-31",       // optional, ISO format
  *   "period": "week",              // optional, day|week|two-weeks|month (default: week)
  *   "output": "leaderboard",       // output filename (without .html)
- *   "exclude_users": ["bot-username", "service-account"]  // optional, list of usernames to exclude
+ *   "exclude_users": ["bot-username", "service-account"],  // optional, list of usernames to exclude
+ *   "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],  // optional, best to worst
+ *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
  *
  * Output:
@@ -61,6 +64,14 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
             ?.mapNotNull { (it as? JsonPrimitive)?.content }
             ?.toSet() ?: emptySet()
 
+        // Parse zone classification config
+        val zoneNames = (declaration["zone_names"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.takeIf { it.isNotEmpty() } ?: ZoneClassifier.DEFAULT_ZONE_NAMES
+        val zoneMultipliers = (declaration["zone_multipliers"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull }
+            ?.takeIf { it.isNotEmpty() } ?: ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
+
         val projectId = when (val projectValue = project) {
             is JsonPrimitive -> {
                 if (projectValue.isString) {
@@ -78,10 +89,10 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
 
         // Generate HTML
         val title = actionName ?: "Code Review Leaderboard"
-        useCaseFactory.generateReviewLeaderboardHtml(output, result, title)
+        useCaseFactory.generateReviewLeaderboardHtml(output, result, title, zoneNames, zoneMultipliers)
 
         // Generate CSV summary
-        useCaseFactory.writeLeaderboardToFile(output, result)
+        useCaseFactory.writeLeaderboardToFile(output, result, zoneNames, zoneMultipliers)
 
         // Register report in registry
         val dateRange = if (fromDate != null && toDate != null) {

@@ -9,6 +9,7 @@ import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
 import com.suenara.gitlabstats.usecase.UserFilter
 import com.suenara.gitlabstats.usecase.WhitelistUserFilter
+import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
 import java.time.LocalDate
 
@@ -24,7 +25,9 @@ import java.time.LocalDate
  *   "from_date": "2024-03-01",     // optional, ISO format
  *   "to_date": "2024-03-31",       // optional, ISO format
  *   "output": "report-filename",   // output filename (without .html)
- *   "exclude_users": ["bot-username", "service-account"]  // optional, list of usernames to exclude
+ *   "exclude_users": ["bot-username", "service-account"],  // optional, list of usernames to exclude
+ *   "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],  // optional, best to worst
+ *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
  */
 class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) : ReportGeneratingAction {
@@ -58,6 +61,14 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
         val includeUsers = (declaration["users"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.content }
             ?.toSet()
+
+        // Parse zone classification config
+        val zoneNames = (declaration["zone_names"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?.takeIf { it.isNotEmpty() } ?: ZoneClassifier.DEFAULT_ZONE_NAMES
+        val zoneMultipliers = (declaration["zone_multipliers"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.doubleOrNull }
+            ?.takeIf { it.isNotEmpty() } ?: ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
 
         val projectId = when (val projectValue = project) {
             is JsonPrimitive -> {
@@ -100,10 +111,10 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
 
         // Generate HTML
         val title = actionName ?: "GitLab User Statistics"
-        useCaseFactory.generateUserStatsHtml(output, stats, title, dateRange)
+        useCaseFactory.generateUserStatsHtml(output, stats, title, dateRange, zoneNames, zoneMultipliers)
 
         // Also generate CSV summary
-        useCaseFactory.writeFullStatsToFile(output, stats)
+        useCaseFactory.writeFullStatsToFile(output, stats, zoneNames = zoneNames, zoneMultipliers = zoneMultipliers)
 
         // Register report in registry
         val reportDateRange = dateRange?.let { DateRange(it.first, it.second) }

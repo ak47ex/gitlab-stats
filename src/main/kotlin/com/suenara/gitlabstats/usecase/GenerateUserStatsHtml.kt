@@ -1,11 +1,16 @@
 package com.suenara.gitlabstats.usecase
 
+import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.model.User
+import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeJsonForInlineScript
+import com.suenara.gitlabstats.usecase.html.ReportScripts
+import com.suenara.gitlabstats.usecase.html.ReportStyles
+import com.suenara.gitlabstats.util.ZoneClassifier
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.*
@@ -22,26 +27,34 @@ import java.util.*
  */
 class GenerateUserStatsHtml {
 
-    private val httpClient = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build()
+    private val json = JsonFactory()
 
     suspend operator fun invoke(
         fileName: String,
         stats: Collection<GetFullUserStats.UserFullStats>,
         title: String = "GitLab Statistics",
-        dateRange: Pair<LocalDate, LocalDate>? = null
+        dateRange: Pair<LocalDate, LocalDate>? = null,
+        zoneNames: List<String> = ZoneClassifier.DEFAULT_ZONE_NAMES,
+        zoneMultipliers: List<Double> = ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
     ) {
-        val html = generateHtml(title, stats, dateRange)
+        val html = generateHtml(title, stats, dateRange, zoneNames, zoneMultipliers)
         val file = File("reports/$fileName.html")
         file.parentFile.mkdirs()
         file.writeText(html)
+
+        // Output artifact for this report's own inline JS (see generateStatsJson usage
+        // below), not a source for further calculations - see plan warm-yawning-kazoo.md,
+        // priority 1.3 / 2.2.
+        val jsonFile = File("reports/$fileName.json")
+        jsonFile.writeText(buildStatsJson(stats))
     }
 
     private fun generateHtml(
         title: String,
         stats: Collection<GetFullUserStats.UserFullStats>,
-        dateRange: Pair<LocalDate, LocalDate>?
+        dateRange: Pair<LocalDate, LocalDate>?,
+        zoneNames: List<String>,
+        zoneMultipliers: List<Double>
     ): String {
         val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
@@ -54,6 +67,11 @@ class GenerateUserStatsHtml {
         val maxActivity = stats.maxOfOrNull { it.dailyActivity.values.maxOrNull() ?: 0 } ?: 1
         val maxScore = stats.maxOfOrNull { it.score }.takeIf { it != null && it > 0 } ?: 1L
 
+        // Zones are cut relative to the team median score - the list is already sorted by
+        // score (see GetFullUserStats), so zone-by-index aligns with zone-by-score.
+        val statsList = stats.toList()
+        val zones = ZoneClassifier.classify(statsList.map { it.score.toDouble() }, zoneNames, zoneMultipliers)
+
         // Calculate average user
         val avgStats = calculateAverageUser(stats)
 
@@ -65,14 +83,13 @@ class GenerateUserStatsHtml {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_SOFT_CSS}
             padding: 20px;
         }
+        ${ReportStyles.BACK_LINK_CSS}
         h1 { text-align: center; margin-bottom: 10px; color: #4fc3f7; }
         .subtitle { text-align: center; color: #888; margin-bottom: 30px; }
         .comparison-panel {
@@ -175,12 +192,7 @@ class GenerateUserStatsHtml {
             background-size: cover;
             background-position: center;
         }
-        .user-avatar img {
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            object-fit: cover;
-        }
+        ${ReportStyles.avatarImgCss(".user-avatar")}
         .user-info h3 { color: #fff; font-size: 18px; }
         .user-info .username {
             color: #888;
@@ -191,6 +203,11 @@ class GenerateUserStatsHtml {
         .user-info .username:hover {
             color: #4fc3f7;
             text-decoration: underline;
+        }
+        .zone-label {
+            color: #999;
+            font-size: 12px;
+            margin-top: 2px;
         }
         .score-badge {
             margin-left: auto;
@@ -241,13 +258,20 @@ class GenerateUserStatsHtml {
             justify-content: flex-end;
             padding-right: 4px;
         }
-        .calendar-main { flex: 1; overflow: hidden; }
+        .calendar-main {
+            flex: 1;
+            /* The full report range does not fit into a fixed-width card - scroll
+               instead of clipping columns off the end (was overflow: hidden). */
+            overflow-x: auto;
+            overflow-y: hidden;
+        }
         .calendar-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, 14px);
+            grid-auto-columns: 14px;
             grid-template-rows: repeat(7, 14px);
             grid-auto-flow: column;
             gap: 2px;
+            width: max-content;
         }
         .calendar-day {
             width: 14px;
@@ -309,17 +333,8 @@ class GenerateUserStatsHtml {
             font-weight: bold;
             z-index: 10;
         }
-        .tooltip {
-            position: fixed;
-            background: #333;
-            color: #fff;
-            padding: 8px 12px;
-            border-radius: 6px;
-            font-size: 12px;
-            z-index: 1000;
-            pointer-events: none;
+        ${ReportStyles.TOOLTIP_BASE_CSS}
             max-width: 280px;
-            line-height: 1.4;
         }
         .compare-btn {
             position: fixed;
@@ -340,13 +355,14 @@ class GenerateUserStatsHtml {
     </style>
 </head>
 <body>
+    <a href="index.html" class="back-link">← На главную</a>
     <h1>$title</h1>
     <p class="subtitle">${displayFormatter.format(startDate)} — ${displayFormatter.format(endDate)} • ${stats.size} разработчиков</p>
 
     <div class="stats-grid">
         ${generateUserCard(0, avgStats, startDate, endDate, maxActivity, maxScore, dateFormatter, isAverage = true)}
-        ${stats.mapIndexed { index, user ->
-            generateUserCard(index + 1, user, startDate, endDate, maxActivity, maxScore, dateFormatter)
+        ${statsList.mapIndexed { index, user ->
+            generateUserCard(index + 1, user, startDate, endDate, maxActivity, maxScore, dateFormatter, zone = zones[index])
         }.joinToString("\n")}
     </div>
 
@@ -365,44 +381,24 @@ class GenerateUserStatsHtml {
         const avgStatsData = ${generateStatsJson(listOf(avgStats))};
         let selectedUsers = new Set();
 
-        // Tooltip handling
-        document.addEventListener('mouseenter', e => {
-            const target = e.target.closest('[data-tooltip]');
-            if (!target) return;
+        ${ReportScripts.ESCAPE_HTML_JS}
+        ${ReportScripts.TOOLTIP_HANDLER_JS}
 
-            document.querySelectorAll('.tooltip').forEach(t => t.remove());
-            const tooltip = document.createElement('div');
-            tooltip.className = 'tooltip';
-            tooltip.innerHTML = target.dataset.tooltip.replace(/\\n/g, '<br>');
-            document.body.appendChild(tooltip);
-
-            const rect = target.getBoundingClientRect();
-            let left = rect.left;
-            let top = rect.top - tooltip.offsetHeight - 8;
-
-            if (left + tooltip.offsetWidth > window.innerWidth) {
-                left = window.innerWidth - tooltip.offsetWidth - 10;
-            }
-            if (top < 10) {
-                top = rect.bottom + 8;
-            }
-
-            tooltip.style.left = left + 'px';
-            tooltip.style.top = top + 'px';
-        }, true);
-
-        document.addEventListener('mouseleave', e => {
-            if (e.target.closest('[data-tooltip]')) {
-                document.querySelectorAll('.tooltip').forEach(t => t.remove());
-            }
-        }, true);
-
-        // ESC key to close comparison panel
+        // ESC key closes the comparison panel and clears the selection in the list -
+        // otherwise selectedUsers stays populated and cards keep the "selected" class
+        // after the panel is gone, so the highlight is stuck with nothing open to explain it.
         document.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
-                closeComparison();
+                clearSelection();
             }
         });
+
+        function clearSelection() {
+            closeComparison();
+            selectedUsers.clear();
+            document.querySelectorAll('.user-card.selected').forEach(card => card.classList.remove('selected'));
+            updateCompareButton();
+        }
 
         // User card click for comparison
         document.querySelectorAll('.user-card:not(.avg-card)').forEach(card => {
@@ -492,14 +488,8 @@ class GenerateUserStatsHtml {
                 const loc = Math.min((user.locTotal / maxLoc) * 100, 100);
                 const threads = Math.min((user.threads / maxThreads) * 100, 100);
                 const approves = Math.min((user.approves / maxApproves) * 100, 100);
-                // Quality: use same formula as server - 100 - (threadsReceived * 30 / locTotal * 100)
-                const sensitivity = 30;
-                let quality;
-                if (user.locTotal > 0) {
-                    quality = Math.max(0, Math.min(100, 100 - (user.threadsReceivedOnMr * sensitivity / user.locTotal * 100)));
-                } else {
-                    quality = user.threadsReceivedOnMr === 0 ? 100 : 0;
-                }
+                // Quality comes precomputed from the server - do not recompute the formula here.
+                const quality = Math.max(0, Math.min(100, user.qualityScore));
                 const speed = user.avgMrLifetimeHours > 0
                     ? Math.min(((maxLifetime - Math.min(user.avgMrLifetimeHours, maxLifetime)) / maxLifetime) * 100, 100)
                     : 50;
@@ -521,15 +511,10 @@ class GenerateUserStatsHtml {
             const legendHtml = '<div style="margin-top:15px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">' +
                 users.map((u, idx) => {
                     const lifetime = u.avgMrLifetimeHours > 0 ? (u.avgMrLifetimeHours < 24 ? u.avgMrLifetimeHours + 'h' : Math.floor(u.avgMrLifetimeHours/24) + 'd') : 'n/a';
-                    const sensitivity = 30;
-                    let qualityPct;
-                    if (u.locTotal > 0) {
-                        qualityPct = Math.max(0, Math.min(100, 100 - (u.threadsReceivedOnMr * sensitivity / u.locTotal * 100))).toFixed(1);
-                    } else {
-                        qualityPct = u.threadsReceivedOnMr === 0 ? '100.0' : '0.0';
-                    }
+                    // Quality comes precomputed from the server - do not recompute the formula here.
+                    const qualityPct = Math.max(0, Math.min(100, u.qualityScore)).toFixed(1);
                     return '<div style="background:' + colors[idx] + '33;border-left:3px solid ' + colors[idx] + ';padding:8px 12px;border-radius:6px;font-size:11px;">' +
-                        '<div style="font-weight:bold;margin-bottom:4px;">' + u.name + '</div>' +
+                        '<div style="font-weight:bold;margin-bottom:4px;">' + escapeHtmlJs(u.name) + '</div>' +
                         '<div style="color:#888;">MR: ' + u.mrMerged + ' | LOC: ' + u.locTotal + '</div>' +
                         '<div style="color:#888;">Threads: ' + u.threads + ' | Approves: ' + u.approves + '</div>' +
                         '<div style="color:#888;">Quality: ' + qualityPct + '% | Speed: ' + lifetime + '</div>' +
@@ -539,7 +524,51 @@ class GenerateUserStatsHtml {
 
             return '<svg class="comparison-chart" viewBox="0 0 300 320" style="background:rgba(0,0,0,0.2);border-radius:12px;">' +
                 gridCircles + gridAxes + polygons + axisLabels +
-                '</svg>' + legendHtml;
+                '</svg>' + legendHtml + generateComparisonTable(users, colors);
+        }
+
+        // Side-by-side metric table: the radar shows shape, this shows exact numbers and
+        // who is ahead on each metric - the radar alone hides ties and small differences.
+        function generateComparisonTable(users, colors) {
+            // [label, getValue, higherIsBetter]
+            const rows = [
+                ['MR открыто', u => u.mrOpened, true],
+                ['MR вмёржено', u => u.mrMerged, true],
+                ['LOC', u => u.locTotal, null],
+                ['Треды', u => u.threads, true],
+                ['Треды получено', u => u.threadsReceivedOnMr, false],
+                ['Аппрувы', u => u.approves, true],
+                ['Качество', u => Math.round(Math.max(0, Math.min(100, u.qualityScore)) * 10) / 10, true],
+                ['Ср. жизнь MR, ч', u => u.avgMrLifetimeHours, false],
+                ['Score', u => u.score, true]
+            ];
+
+            let headerCells = users.map((u, idx) =>
+                '<th style="color:' + colors[idx] + ';text-align:right;padding:4px 8px;font-weight:bold;white-space:nowrap;">' + escapeHtmlJs(u.name) + '</th>'
+            ).join('');
+
+            let bodyRows = rows.map(([label, getValue, higherIsBetter]) => {
+                const values = users.map(getValue);
+                const best = higherIsBetter === null
+                    ? null
+                    : (higherIsBetter ? Math.max(...values) : Math.min(...values));
+
+                const cells = values.map(v => {
+                    const isBest = best !== null && v === best && users.length > 1;
+                    const style = isBest
+                        ? 'text-align:right;padding:4px 8px;font-weight:bold;color:#66bb6a;'
+                        : 'text-align:right;padding:4px 8px;color:#ccc;';
+                    return '<td style="' + style + '">' + v + (isBest ? ' ★' : '') + '</td>';
+                }).join('');
+
+                return '<tr><td style="padding:4px 8px;color:#888;white-space:nowrap;">' + label + '</td>' + cells + '</tr>';
+            }).join('');
+
+            return '<div style="margin-top:15px;overflow-x:auto;">' +
+                '<table style="width:100%;border-collapse:collapse;font-size:11px;">' +
+                '<thead><tr><th></th>' + headerCells + '</tr></thead>' +
+                '<tbody>' + bodyRows + '</tbody>' +
+                '</table></div>';
         }
     </script>
 </body>
@@ -592,19 +621,64 @@ class GenerateUserStatsHtml {
         )
     }
 
+    /**
+     * Serializes stats into a JSON string safe to inline directly into an HTML
+     * `<script>` block (see [escapeJsonForInlineScript]).
+     */
     private fun generateStatsJson(stats: Collection<GetFullUserStats.UserFullStats>): String {
-        return "{" + stats.joinToString(",") { s ->
-            """"${s.user.id}":{"id":${s.user.id},"name":"${escapeJs(s.user.name)}","username":"${escapeJs(s.user.username)}","webUrl":"${escapeJs(s.user.webUrl)}","mrOpened":${s.mrOpened},"mrMerged":${s.mrMerged},"mrClosed":${s.mrClosed},"threads":${s.threads},"threadsOnOthersMr":${s.threadsOnOthersMr},"threadsReceivedOnMr":${s.threadsReceivedOnMr},"comments":${s.comments},"approves":${s.approves},"avgMrLifetimeHours":${s.avgMrLifetimeHours},"filesChanged":${s.filesChanged},"locAdded":${s.locAdded},"locDeleted":${s.locDeleted},"locTotal":${s.locTotal},"score":${s.score}}"""
-        } + "}"
+        return escapeJsonForInlineScript(buildStatsJson(stats))
     }
 
-    private fun escapeJs(text: String): String {
-        return text
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
+    /** Serializes stats into a plain JSON string, e.g. for writing to a standalone `.json` file. */
+    private fun buildStatsJson(stats: Collection<GetFullUserStats.UserFullStats>): String {
+        val statsById = stats.associate { it.user.id.toString() to it.toJsonDto() }
+        return json.encodeToString(statsById)
     }
+
+    @Serializable
+    private data class UserStatsJsonDto(
+        val id: Long,
+        val name: String,
+        val username: String,
+        val webUrl: String,
+        val mrOpened: Long,
+        val mrMerged: Long,
+        val mrClosed: Long,
+        val threads: Long,
+        val threadsOnOthersMr: Long,
+        val threadsReceivedOnMr: Long,
+        val comments: Long,
+        val approves: Long,
+        val avgMrLifetimeHours: Long,
+        val filesChanged: Long,
+        val locAdded: Long,
+        val locDeleted: Long,
+        val locTotal: Long,
+        val qualityScore: Double,
+        val score: Long
+    )
+
+    private fun GetFullUserStats.UserFullStats.toJsonDto(): UserStatsJsonDto = UserStatsJsonDto(
+        id = user.id,
+        name = user.name,
+        username = user.username,
+        webUrl = user.webUrl,
+        mrOpened = mrOpened,
+        mrMerged = mrMerged,
+        mrClosed = mrClosed,
+        threads = threads,
+        threadsOnOthersMr = threadsOnOthersMr,
+        threadsReceivedOnMr = threadsReceivedOnMr,
+        comments = comments,
+        approves = approves,
+        avgMrLifetimeHours = avgMrLifetimeHours,
+        filesChanged = filesChanged,
+        locAdded = locAdded,
+        locDeleted = locDeleted,
+        locTotal = locTotal,
+        qualityScore = qualityScore,
+        score = score
+    )
 
     private fun generateUserCard(
         position: Int,
@@ -614,7 +688,8 @@ class GenerateUserStatsHtml {
         maxActivity: Int,
         maxScore: Long,
         dateFormatter: DateTimeFormatter,
-        isAverage: Boolean = false
+        isAverage: Boolean = false,
+        zone: String? = null
     ): String {
         val initials = stats.user.name.split(" ").map { it.first() }.take(2).joinToString("")
         val avatarHtml = if (isAverage) initials else generateAvatarHtml(stats.user.avatarUrl, initials)
@@ -626,18 +701,22 @@ class GenerateUserStatsHtml {
             "Среднее время жизни MR\nНет вмёрженных MR за период"
         }
 
-        // Quality: ratio of LOC to threads received (higher = better code quality)
-        // threadsReceivedOnMr / locTotal ratio, inverted so lower is better
-        val qualityScore = if (stats.locTotal > 0) {
-            val ratio = stats.threadsReceivedOnMr.toDouble() / stats.locTotal.toDouble()
-            (1.0 - ratio.coerceIn(0.0, 1.0)) * 100.0
-        } else if (stats.threadsReceivedOnMr == 0L) {
-            100.0
-        } else {
-            0.0
-        }
+        // Quality score is computed once in UserFullStats - reuse it here, don't recompute.
+        val qualityScore = stats.qualityScore
+        val maxStreak = com.suenara.gitlabstats.util.StreakCalculator.calculateMaxStreak(stats.dailyActivity)
 
-        val penaltyDetail = calculatePenaltyDetail(stats)
+        // Transparency without formulas: show which values feed the score, not the arithmetic.
+        val scoreBreakdownTooltip = "Из чего складывается Score\\n" +
+            "Вмёржено MR: ${stats.mrMerged}\\n" +
+            "Тредов поставлено: ${stats.threads}\\n" +
+            "Тредов получено: ${stats.threadsReceivedOnMr}\\n" +
+            "Аппрувы: ${stats.approves}\\n" +
+            "Комментарии: ${stats.comments}\\n" +
+            "Макс. streak: $maxStreak дней\\n" +
+            "Качество: ${String.format(Locale.US, "%.1f", qualityScore)}\\n" +
+            "Ср. время жизни MR: ${formatLifetime(stats.avgMrLifetimeHours)}"
+
+        val positionZoneLabel = if (!isAverage && zone != null) "$position-й · ${escapeHtml(zone)}" else null
 
         return """
         <div class="user-card ${if (isAverage) "avg-card" else ""}" data-user-id="${stats.user.id}">
@@ -653,8 +732,9 @@ class GenerateUserStatsHtml {
                       else
                         """<div class="username">@${escapeHtml(stats.user.username)}</div>"""
                     }
+                    ${if (positionZoneLabel != null) """<div class="zone-label">$positionZoneLabel</div>""" else ""}
                 </div>
-                <div class="score-badge" data-tooltip="Расчёт Score\nВмёржено: ${stats.mrMerged}\nТреды: ${stats.threads}\nАппрувы: ${stats.approves}\n${penaltyDetail}\nКачество: ${String.format(Locale.US, "%.1f", qualityScore)}">${stats.score}</div>
+                <div class="score-badge" data-tooltip="$scoreBreakdownTooltip">${stats.score}</div>
             </div>
 
             <div class="metrics">
@@ -699,7 +779,7 @@ class GenerateUserStatsHtml {
                     <div class="metric-value">${lifetimeDisplay}</div>
                     <div class="metric-label">Ср. жизнь</div>
                 </div>
-                <div class="metric" data-tooltip="Оценка качества\n${String.format(Locale.US, "%.1f", qualityScore)}\nНа основе соотношения тредов/LOC">
+                <div class="metric" data-tooltip="Оценка качества\n${String.format(Locale.US, "%.1f", qualityScore)}\nТредов получено на ваших MR: ${stats.threadsReceivedOnMr} на ${stats.mrMerged} вмёрженных MR">
                     <div class="metric-value">${String.format(Locale.US, "%.1f", qualityScore)}</div>
                     <div class="metric-label">Качество</div>
                 </div>
@@ -707,7 +787,7 @@ class GenerateUserStatsHtml {
 
             <div class="calendar-container">
                 <div class="calendar-title">Календарь активности</div>
-                ${generateCalendar(startDate, endDate, stats.dailyActivity, maxActivity, dateFormatter)}
+                ${generateCalendar(startDate, endDate, stats.dailyActivity, stats.dailyActivityByType, maxActivity, dateFormatter)}
             </div>
 
             <div class="rose-container">
@@ -715,15 +795,6 @@ class GenerateUserStatsHtml {
             </div>
         </div>
     """.trimIndent()
-    }
-
-    private fun calculatePenaltyDetail(stats: GetFullUserStats.UserFullStats): String {
-        return if (stats.avgMrLifetimeHours > 48) {
-            val penalty = (stats.avgMrLifetimeHours - 48) / 24
-            "Штраф за время: -$penalty (>${stats.avgMrLifetimeHours}ч в среднем)"
-        } else {
-            "Штраф за время: 0 (≤48ч в среднем)"
-        }
     }
 
     private fun formatLifetime(hours: Long): String {
@@ -742,46 +813,11 @@ class GenerateUserStatsHtml {
         }
     }
 
-    private fun generateAvatarHtml(avatarUrl: String?, initials: String): String {
-        if (avatarUrl.isNullOrBlank() || avatarUrl == "null") {
-            return initials
-        }
-
-        return try {
-            val request = HttpRequest.newBuilder()
-                .uri(URI.create(avatarUrl))
-                .timeout(java.time.Duration.ofSeconds(5))
-                .GET()
-                .build()
-
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
-
-            if (response.statusCode() == 200 && response.body().isNotEmpty()) {
-                val base64 = Base64.getEncoder().encodeToString(response.body())
-                val mimeType = detectMimeType(response.body())
-                """<img src="data:$mimeType;base64,$base64" alt="$initials" onerror="this.parentElement.innerText='$initials'"/>"""
-            } else {
-                initials
-            }
-        } catch (e: Exception) {
-            initials
-        }
-    }
-
-    private fun detectMimeType(data: ByteArray): String {
-        return when {
-            data.size >= 8 && data[0] == 0x89.toByte() && data[1] == 0x50.toByte() -> "image/png"
-            data.size >= 3 && data[0] == 0xFF.toByte() && data[1] == 0xD8.toByte() -> "image/jpeg"
-            data.size >= 6 && data[0] == 'G'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/gif"
-            data.size >= 4 && data[0] == 'R'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/webp"
-            else -> "image/png"
-        }
-    }
-
     private fun generateCalendar(
         startDate: LocalDate,
         endDate: LocalDate,
         activity: Map<LocalDate, Int>,
+        activityByType: Map<LocalDate, Map<ActivityType, Int>>,
         maxActivity: Int,
         dateFormatter: DateTimeFormatter
     ): String {
@@ -812,7 +848,26 @@ class GenerateUserStatsHtml {
                 count <= maxActivity * 0.75 -> "level-3"
                 else -> "level-4"
             }
-            val tooltip = if (count > 0) "${dateFormatter.format(date)}: $count активностей" else ""
+            val tooltip = if (count > 0) {
+                val breakdown = activityByType[date]
+                    ?.entries
+                    // Only real events, or the breakdown would not add up to the count in the
+                    // tooltip header: the other ActivityType values are extra labels on those same
+                    // events (a thread on someone else's MR is also a COMMENT), kept for quest
+                    // windows. See ActivityType.countsTowardDailyTotal.
+                    ?.filter { it.key.countsTowardDailyTotal }
+                    // Enum order breaks count ties, otherwise a day with one merge and one
+                    // open renders in a different order on every run (same class of bug as
+                    // td-010) and the output stops being comparable.
+                    ?.sortedWith(compareByDescending<Map.Entry<ActivityType, Int>> { it.value }.thenBy { it.key.ordinal })
+                    ?.joinToString("\\n") { (type, typeCount) -> "${activityTypeLabel(type)}: $typeCount" }
+                    .orEmpty()
+                if (breakdown.isNotEmpty()) {
+                    "${dateFormatter.format(date)}: $count активностей\\n$breakdown"
+                } else {
+                    "${dateFormatter.format(date)}: $count активностей"
+                }
+            } else ""
             val dataTooltip = if (count > 0) """data-tooltip="$tooltip"""" else ""
             days.add("""<div class="calendar-day $level" $dataTooltip></div>""")
             date = date.plusDays(1)
@@ -832,6 +887,18 @@ class GenerateUserStatsHtml {
         """.trimIndent()
     }
 
+    private fun activityTypeLabel(type: ActivityType): String = when (type) {
+        ActivityType.THREAD_CREATED -> "Тредов создано"
+        ActivityType.MR_OPENED -> "MR открыто"
+        ActivityType.MR_MERGED -> "MR вмёржено"
+        // Added for quest periodicity (CalculateQuests.kt) - not surfaced anywhere else yet,
+        // but the calendar tooltip enumerates all ActivityType values, so it must stay exhaustive.
+        ActivityType.THREADS_ON_OTHERS_MR -> "Тредов на чужих MR"
+        ActivityType.THREADS_RECEIVED -> "Тредов получено"
+        ActivityType.APPROVE -> "Аппрувов"
+        ActivityType.COMMENT -> "Комментариев"
+    }
+
     private fun generateRoseChart(stats: GetFullUserStats.UserFullStats, maxScore: Long, qualityScore: Double): String {
         if (stats.mrTotal == 0L && stats.threads == 0L && stats.approves == 0L) {
             return """<div style="text-align:center;color:#888;padding:40px;">Нет активности</div>"""
@@ -844,7 +911,7 @@ class GenerateUserStatsHtml {
         val locNorm = (stats.locTotal.toFloat() / maxLoc * 100).coerceIn(0f, 100f)
         val threadsNorm = (stats.threads.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
         val approvesNorm = (stats.approves.toFloat() / maxScore.coerceAtLeast(1) * 100).coerceIn(0f, 100f)
-        // Quality: based on threadsReceivedOnMr / locTotal ratio (higher = better)
+        // Quality: threads received per merged MR (higher = better, precomputed on the server)
         val qualityNorm = qualityScore.toFloat().coerceIn(0f, 100f)
         // Speed: lower lifetime is better
         val maxLifetime = 168L
@@ -893,7 +960,7 @@ class GenerateUserStatsHtml {
             "Строки кода: ${stats.locTotal}\nДобавлено: ${stats.locAdded}, Удалено: ${stats.locDeleted}",
             "Треды: ${stats.threads}\nНачатые дискуссии",
             "Аппрувы: ${stats.approves}\nАппрувы (с условиями)",
-            "Качество: ${String.format(Locale.US, "%.1f", qualityScore)}%\nТредов получено: ${stats.threadsReceivedOnMr} на ${stats.locTotal} LOC",
+            "Качество: ${String.format(Locale.US, "%.1f", qualityScore)}%\nТредов получено: ${stats.threadsReceivedOnMr} на ${stats.mrMerged} вмёрженных MR",
             "Скорость: $lifetimeDisplay\nСреднее время жизни MR (${if (stats.avgMrLifetimeHours > 0) "${stats.avgMrLifetimeHours}ч" else "нет данных"})"
         )
 
@@ -930,14 +997,5 @@ class GenerateUserStatsHtml {
         var multiplier = 1.0f
         repeat(decimals) { multiplier *= 10 }
         return kotlin.math.round(this * multiplier) / multiplier
-    }
-
-    private fun escapeHtml(text: String): String {
-        return text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&#39;")
     }
 }

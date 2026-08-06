@@ -3,7 +3,18 @@ package com.suenara.gitlabstats.storage
 import io.objectbox.kotlin.boxFor
 
 object Box {
-    val store: io.objectbox.BoxStore = MyObjectBox.builder().name("gitlab-db").build()
+    // ObjectBox defaults to a 1 GiB ceiling, which the MR cache reaches after roughly two
+    // years of runs: it hit exactly 1073725440 bytes on 04.08.2026 and every further write
+    // failed with "Database is full, please ensure sufficient disk space" - misleading,
+    // since the disk had 39 GB free. Merged MRs are immutable and never evicted, so the
+    // cache only grows. Raising the ceiling keeps full-period reports served from cache
+    // instead of refetching years of history from the API on every run.
+    private const val MAX_DB_SIZE_KB = 8L * 1024 * 1024 // 8 GiB
+
+    val store: io.objectbox.BoxStore = MyObjectBox.builder()
+        .name("gitlab-db")
+        .maxSizeInKByte(MAX_DB_SIZE_KB)
+        .build()
 
     fun userStore(): io.objectbox.Box<UserData> = store.boxFor()
 

@@ -42,6 +42,7 @@ src/main/kotlin/com/suenara/gitlabstats/
 │   ├── Action.kt              # Интерфейс действия
 │   └── ActionController.kt    # Регистрация и параллельный запуск действий
 ├── usecase/                   # Use Cases - бизнес-логика
+│   └── html/                  # Общий слой генерации HTML (экранирование, CSS, скрипты)
 ├── repository/                # Repositories - работа с данными
 │   ├── user/                  # UserRepository (local + remote)
 │   ├── project/               # ProjectRepository
@@ -63,6 +64,36 @@ src/main/kotlin/com/suenara/gitlabstats/
 - **Repository** - паттерн Repository с разделением на `LocalSource` (ObjectBox кэширование) и `RemoteSource` (API). Не все репозитории имеют локальный источник (например, MergeRequestRepository - только remote).
 - **ObjectBox** - NoSQL база данных для кэширования пользователей, проектов и групп. Инициализация через `Box` object. Данные хранятся в директории `gitlab-db/`.
 - **UseCase** - бизнес-логика, создаваемая через `UseCaseFactory`. Каждый UseCase работает с одним или несколькими Repository.
+- **usecase/html/** - общий слой генерации HTML, используется всеми генераторами отчётов. См. раздел «Общий слой генерации HTML» ниже.
+
+### Общий слой генерации HTML
+
+HTML собирается строковой интерполяцией в генераторах `usecase/Generate*.kt` (их шесть,
+причём не все заканчиваются на `Html.kt` — например `GenerateCommonPages.kt` и
+`GenerateGamificationReport.kt`). Всё, что нужно более одному генератору, лежит в
+`usecase/html/` — иначе правка расходится по шести файлам.
+
+| Файл | Что внутри |
+|------|------------|
+| `usecase/html/HtmlEscaping.kt` | `escapeHtml`, `escapeJs` — единственные реализации в проекте |
+| `usecase/html/ReportStyles.kt` | общие CSS-блоки, палитра через CSS-переменные (`rootPalette`), `avatarImgCss` |
+| `usecase/html/ReportScripts.kt` | общий JS (обработчик тултипов) |
+| `usecase/html/AvatarHtml.kt` | загрузка аватарки и инлайн в base64, фолбэк на инициалы |
+| `usecase/html/HtmlFormatting.kt` | форматирование значений для вывода |
+
+**Правило: страница должна быть self-contained.** Внешний CDN недоступен, поэтому
+никаких сторонних библиотек (Chart.js, D3 и прочих), внешних стилей и шрифтов. Графика
+рисуется своим SVG (примеры: `generateRoseChart`, `generateCalendar` в
+`GenerateUserStatsHtml.kt`), JS пишется инлайн, картинки вшиваются в base64.
+
+**Не заводить локальные копии** `escapeHtml`/`escapeJs` в генераторах — брать из
+`HtmlEscaping.kt`. Экранирование обязательно для любых данных из GitLab: имена, названия
+проектов, тексты комментариев подконтрольны сотрудникам.
+
+Исключение по CSV: `escapeCsv` в `WriteFullStatsToFile.kt` и `WriteLeaderboardToFile.kt`
+намеренно разные и не объединены — у первого полное экранирование с условным обрамлением
+в кавычки, у второго только удвоение кавычек, потому что вызывающий код обрамляет поля
+безусловно.
 
 ### Зависимости между слоями
 
@@ -94,7 +125,7 @@ Main.kt
 ```
 
 #### generate_user_stats_report
-Комплексный отчет по пользователям в HTML + CSV.
+Комплексный отчет по пользователям в HTML + CSV + JSON (данные для клиентского JS страницы).
 ```json
 {
   "action": "generate_user_stats_report",
@@ -102,9 +133,14 @@ Main.kt
   "from_date": "2024-03-01",
   "to_date": "2024-03-31",
   "output": "report-filename",
-  "exclude_users": ["bot-username"]
+  "exclude_users": ["bot-username"],
+  "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],
+  "zone_multipliers": [2.0, 1.3, 0.6]
 }
 ```
+**Параметры:**
+- `zone_names` — метки зон от лучшей к худшей, число элементов задаёт максимум зон
+- `zone_multipliers` — границы зон в долях медианного score команды, от лучшей к худшей (по умолчанию [2.0, 1.3, 0.6]: 2× медианы и выше — первая зона, 1.3× — вторая, 0.6× — третья, ниже — последняя)
 
 #### generate_review_leaderboard
 Мотивационный лидерборд по код-ревью с MMORPG-стилем бейджей (17 типов, 5 уровней каждый).
@@ -116,17 +152,22 @@ Main.kt
   "to_date": "2024-12-31",
   "period": "week",
   "output": "review-leaderboard",
-  "exclude_users": ["bot-username"]
+  "exclude_users": ["bot-username"],
+  "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],
+  "zone_multipliers": [2.0, 1.3, 0.6]
 }
 ```
 **Параметры:**
 - `period` — квант для текущего периода: `day`, `week`, `two-weeks`, `month`
+- `zone_names` — метки зон от лучшей к худшей, число элементов задаёт максимум зон
+- `zone_multipliers` — границы зон в долях медианного score команды, от лучшей к худшей (по умолчанию [2.0, 1.3, 0.6]: 2× медианы и выше — первая зона, 1.3× — вторая, 0.6× — третья, ниже — последняя)
 
 **Ключевые файлы:**
 - `model/ReviewLeaderboardStats.kt` — модели данных, Badge enum с уровнями
 - `usecase/GetReviewLeaderboard.kt` — бизнес-логика сбора статистики
 - `usecase/GenerateReviewLeaderboardHtml.kt` — генерация HTML
 - `util/StreakCalculator.kt` — расчёт streak с учётом выходных
+- `util/ZoneClassifier.kt` — классификация по зонам относительно медианы команды
 
 #### collect_comments_action
 Статистика комментариев к MR.
@@ -254,6 +295,11 @@ Main.kt
   - `.registry.json` — метаданные всех отчётов (автоматически обновляется)
   - `index.html` — главная страница сайта (если запущен `build_site`)
   - `badges.html`, `quests.html`, `team-achievements.html` — справочники
+  - `<output>.json` — данные отчёта в машинночитаемом виде рядом с одноимённым HTML.
+    Пишет **только** `generate_user_stats_report`; `generate_review_leaderboard`,
+    `aggregate_cross_team_stats` и gamification-отчёт JSON не создают.
+    Это **выходной артефакт** для клиентского JS этой же страницы, а не источник для
+    расчётов: любые вычисления читают только ObjectBox и GitLab API
 - **gitlab-db/** - локальный кэш ObjectBox (пользователи, проекты, группы)
 
 ### Структура выходного сайта
@@ -266,8 +312,10 @@ reports/
 ├── quests.html                 # Справочник квестов
 ├── team-achievements.html      # Справочник командных достижений
 ├── android-user-stats-full.html
+├── android-user-stats-full.json    # Данные для клиентского JS (только user-stats)
 ├── android-review-leaderboard-full.html
 ├── ios-user-stats-full.html
+├── ios-user-stats-full.json
 └── cross-team-stats.html       # Кросс-командный отчёт
 ```
 

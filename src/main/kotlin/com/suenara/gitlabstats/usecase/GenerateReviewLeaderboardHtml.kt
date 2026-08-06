@@ -5,11 +5,13 @@ import com.suenara.gitlabstats.model.BadgeWithLevel
 import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
 import com.suenara.gitlabstats.model.ReviewLeaderboardResult
 import com.suenara.gitlabstats.model.User
+import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.HtmlFormatting.formatDuration
+import com.suenara.gitlabstats.usecase.html.ReportScripts
+import com.suenara.gitlabstats.usecase.html.ReportStyles
+import com.suenara.gitlabstats.util.ZoneClassifier
 import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -21,22 +23,25 @@ import java.util.*
  */
 class GenerateReviewLeaderboardHtml {
 
-    private val httpClient = HttpClient.newBuilder()
-        .followRedirects(HttpClient.Redirect.NORMAL)
-        .build()
-
     suspend operator fun invoke(
         fileName: String,
         result: ReviewLeaderboardResult,
-        title: String = "Лидерборд ревью"
+        title: String = "Лидерборд ревью",
+        zoneNames: List<String> = ZoneClassifier.DEFAULT_ZONE_NAMES,
+        zoneMultipliers: List<Double> = ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
     ) {
-        val html = generateHtml(title, result)
+        val html = generateHtml(title, result, zoneNames, zoneMultipliers)
         val file = File("reports/$fileName.html")
         file.parentFile.mkdirs()
         file.writeText(html)
     }
 
-    private fun generateHtml(title: String, result: ReviewLeaderboardResult): String {
+    private fun generateHtml(
+        title: String,
+        result: ReviewLeaderboardResult,
+        zoneNames: List<String>,
+        zoneMultipliers: List<Double>
+    ): String {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
         val quantumFormatter = DateTimeFormatter.ofPattern("dd MMM")
 
@@ -55,6 +60,11 @@ class GenerateReviewLeaderboardHtml {
             ?.let { Duration.ofMillis(it.map { d -> d.toMillis() }.average().toLong()) }
             ?.let { formatDuration(it) } ?: "н/д"
 
+        // Zones are cut relative to the median engagement score, computed separately for
+        // the full period and the quantum period (each table ranks its own entries).
+        val fullZones = ZoneClassifier.classify(result.entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+        val quantumZones = ZoneClassifier.classify(result.quantumEntries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+
         return """
 <!DOCTYPE html>
 <html lang="ru">
@@ -63,14 +73,13 @@ class GenerateReviewLeaderboardHtml {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette(accent = "#ffd700")}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             padding: 20px;
         }
+        ${ReportStyles.BACK_LINK_CSS}
         .header {
             text-align: center;
             margin-bottom: 30px;
@@ -107,18 +116,7 @@ class GenerateReviewLeaderboardHtml {
             max-width: 1200px;
             margin: 0 auto 30px;
         }
-        .summary-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 15px;
-        }
-        .summary-card {
-            background: rgba(255,255,255,0.05);
-            border-radius: 12px;
-            padding: 20px;
-            text-align: center;
-            border: 1px solid rgba(255,255,255,0.1);
-        }
+        ${ReportStyles.SUMMARY_SECTION_CSS}
         .summary-card.highlight {
             background: linear-gradient(135deg, rgba(255, 215, 0, 0.15) 0%, rgba(255, 140, 0, 0.15) 100%);
             border-color: rgba(255, 215, 0, 0.3);
@@ -127,11 +125,6 @@ class GenerateReviewLeaderboardHtml {
             font-size: 28px;
             font-weight: bold;
             color: #ffd700;
-        }
-        .summary-label {
-            font-size: 12px;
-            color: #888;
-            margin-top: 4px;
         }
 
         /* Tabs */
@@ -167,30 +160,11 @@ class GenerateReviewLeaderboardHtml {
             margin: 0 auto;
             overflow-x: auto;
         }
-        .leaderboard-table {
-            width: 100%;
-            border-collapse: collapse;
-            background: rgba(255,255,255,0.03);
-            border-radius: 16px;
-            overflow: hidden;
-            min-width: 900px;
-        }
-        .leaderboard-table th {
-            background: rgba(255,255,255,0.05);
-            padding: 15px 12px;
-            text-align: left;
-            font-size: 11px;
-            text-transform: uppercase;
-            color: #888;
-            border-bottom: 1px solid rgba(255,255,255,0.1);
-        }
+        ${ReportStyles.LEADERBOARD_TABLE_CSS}
         .leaderboard-table td {
             padding: 15px 12px;
             border-bottom: 1px solid rgba(255,255,255,0.05);
             vertical-align: middle;
-        }
-        .leaderboard-table tr:hover {
-            background: rgba(255,255,255,0.03);
         }
         .leaderboard-table tr.top-3 {
             background: rgba(255, 215, 0, 0.05);
@@ -200,20 +174,20 @@ class GenerateReviewLeaderboardHtml {
         }
 
         /* Position */
-        .position {
-            width: 36px;
-            height: 36px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: bold;
-            font-size: 14px;
-        }
+        ${ReportStyles.POSITION_BADGE_CSS}
         .position.gold { background: linear-gradient(135deg, #ffd700 0%, #ff8c00 100%); color: #000; }
         .position.silver { background: linear-gradient(135deg, #c0c0c0 0%, #a0a0a0 100%); color: #000; }
         .position.bronze { background: linear-gradient(135deg, #cd7f32 0%, #a0522d 100%); color: #fff; }
-        .position.normal { background: rgba(255,255,255,0.1); color: #888; }
+
+        .zone-badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 12px;
+            background: rgba(255,255,255,0.08);
+            color: #ccc;
+            font-size: 12px;
+            white-space: nowrap;
+        }
 
         /* User info */
         .user-cell {
@@ -236,12 +210,7 @@ class GenerateReviewLeaderboardHtml {
             background-size: cover;
             background-position: center;
         }
-        .user-avatar img {
-            width: 100%;
-            height: 100%;
-            border-radius: 50%;
-            object-fit: cover;
-        }
+        ${ReportStyles.avatarImgCss(".user-avatar")}
         .user-name {
             font-weight: 500;
             color: #fff;
@@ -360,17 +329,8 @@ class GenerateReviewLeaderboardHtml {
         }
 
         /* Tooltip */
-        .tooltip {
-            position: fixed;
-            background: #333;
-            color: #fff;
-            padding: 8px 12px;
-            border-radius: 6px;
-            font-size: 12px;
-            z-index: 1000;
-            pointer-events: none;
+        ${ReportStyles.TOOLTIP_BASE_CSS}
             max-width: 300px;
-            line-height: 1.4;
         }
         .tooltip .easter-egg-hint {
             color: #ffd700;
@@ -378,9 +338,20 @@ class GenerateReviewLeaderboardHtml {
             margin-top: 4px;
             font-size: 11px;
         }
+
+        /* Search */
+        ${ReportStyles.SEARCH_INPUT_CSS}
+        .search-container {
+            max-width: 1200px;
+            margin: 0 auto 15px;
+        }
+
+        /* Sortable headers */
+        ${ReportStyles.SORTABLE_TH_CSS}
     </style>
 </head>
 <body>
+    <a href="index.html" class="back-link">← На главную</a>
     <div class="header">
         <h1>$title</h1>
         <p class="subtitle" id="subtitle">${displayFormatter.format(result.periodStart)} — ${displayFormatter.format(result.periodEnd)}</p>
@@ -396,6 +367,15 @@ class GenerateReviewLeaderboardHtml {
         ${generateSummarySection(result, topEntry, avgTimeDisplay)}
     </div>
 
+    <div class="search-container">
+        <input
+            type="text"
+            class="search-input"
+            placeholder="Поиск по имени или username..."
+            data-search-target="#full-period tbody tr, #quantum-period tbody tr"
+        >
+    </div>
+
     ${if (result.quantumEntries.isNotEmpty()) """
     <div class="tabs-container">
         <div class="tabs">
@@ -406,26 +386,13 @@ class GenerateReviewLeaderboardHtml {
     """ else ""}
 
     <div id="full-period" class="leaderboard-container">
-        <table class="leaderboard-table">
+        <table class="leaderboard-table" data-sortable="true">
             <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Ревьювер</th>
-                    <th>Score</th>
-                    <th style="text-align:center;">Аппрувы</th>
-                    <th style="text-align:center;">Треды</th>
-                    <th style="text-align:center;">Комменты</th>
-                    <th style="text-align:center;">MR Coverage</th>
-                    <th style="text-align:center;">Diversity</th>
-                    <th style="text-align:center;">Качество</th>
-                    <th style="text-align:center;">Streak</th>
-                    <th style="text-align:center;">Время</th>
-                    <th>Достижения</th>
-                </tr>
+                ${generateTableHeader()}
             </thead>
             <tbody>
                 ${result.entries.mapIndexed { index, entry ->
-                    generateLeaderboardRow(entry, index, result.entries.map { it.engagementScore }.maxOrNull() ?: 1.0)
+                    generateLeaderboardRow(entry, index, result.entries.map { it.engagementScore }.maxOrNull() ?: 1.0, fullZones.getOrNull(index))
                 }.joinToString("\n")}
             </tbody>
         </table>
@@ -433,26 +400,13 @@ class GenerateReviewLeaderboardHtml {
 
     ${if (result.quantumEntries.isNotEmpty()) """
     <div id="quantum-period" class="leaderboard-container" style="display:none;">
-        <table class="leaderboard-table">
+        <table class="leaderboard-table" data-sortable="true">
             <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Ревьювер</th>
-                    <th>Score</th>
-                    <th style="text-align:center;">Аппрувы</th>
-                    <th style="text-align:center;">Треды</th>
-                    <th style="text-align:center;">Комменты</th>
-                    <th style="text-align:center;">MR Coverage</th>
-                    <th style="text-align:center;">Diversity</th>
-                    <th style="text-align:center;">Качество</th>
-                    <th style="text-align:center;">Streak</th>
-                    <th style="text-align:center;">Время</th>
-                    <th>Достижения</th>
-                </tr>
+                ${generateTableHeader()}
             </thead>
             <tbody>
                 ${result.quantumEntries.mapIndexed { index, entry ->
-                    generateLeaderboardRow(entry, index, result.quantumEntries.map { it.engagementScore }.maxOrNull() ?: 1.0)
+                    generateLeaderboardRow(entry, index, result.quantumEntries.map { it.engagementScore }.maxOrNull() ?: 1.0, quantumZones.getOrNull(index))
                 }.joinToString("\n")}
             </tbody>
         </table>
@@ -502,41 +456,42 @@ class GenerateReviewLeaderboardHtml {
             }
         }
 
-        // Tooltip handling
-        document.addEventListener('mouseenter', e => {
-            const target = e.target.closest('[data-tooltip]');
-            if (!target) return;
-
-            document.querySelectorAll('.tooltip').forEach(t => t.remove());
-            const tooltip = document.createElement('div');
-            tooltip.className = 'tooltip';
-            tooltip.innerHTML = target.dataset.tooltip.replace(/\\n/g, '<br>');
-            document.body.appendChild(tooltip);
-
-            const rect = target.getBoundingClientRect();
-            let left = rect.left;
-            let top = rect.top - tooltip.offsetHeight - 8;
-
-            if (left + tooltip.offsetWidth > window.innerWidth) {
-                left = window.innerWidth - tooltip.offsetWidth - 10;
-            }
-            if (top < 10) {
-                top = rect.bottom + 8;
-            }
-
-            tooltip.style.left = left + 'px';
-            tooltip.style.top = top + 'px';
-        }, true);
-
-        document.addEventListener('mouseleave', e => {
-            if (e.target.closest('[data-tooltip]')) {
-                document.querySelectorAll('.tooltip').forEach(t => t.remove());
-            }
-        }, true);
+        ${ReportScripts.TOOLTIP_HANDLER_JS}
+        ${ReportScripts.SORTABLE_TABLE_JS}
+        ${ReportScripts.SEARCH_FILTER_JS}
+        initSortableTables();
+        initSearchFilters();
     </script>
 </body>
 </html>
 """.trimIndent()
+    }
+
+    /**
+     * Sortable header row shared by the "full period" and "quantum" tables: both use the
+     * same columns, so this is generated once and reused instead of being duplicated.
+     * `data-sort-key` is informational only (not read by the JS) - kept for readability
+     * and to make the intent of each column explicit next to the matching `data-sort-value`
+     * on its `<td>` in [generateLeaderboardRow].
+     */
+    private fun generateTableHeader(): String {
+        return """
+                <tr>
+                    <th class="sortable" data-sort-key="position">#</th>
+                    <th class="sortable" data-sort-key="user">Ревьювер</th>
+                    <th class="sortable" data-sort-key="score" style="text-align:center;">Score</th>
+                    <th class="sortable" data-sort-key="approves" style="text-align:center;">Аппрувы</th>
+                    <th class="sortable" data-sort-key="threads" style="text-align:center;">Треды</th>
+                    <th class="sortable" data-sort-key="comments" style="text-align:center;">Комменты</th>
+                    <th class="sortable" data-sort-key="coverage" style="text-align:center;">MR Coverage</th>
+                    <th class="sortable" data-sort-key="diversity" style="text-align:center;">Diversity</th>
+                    <th class="sortable" data-sort-key="quality" style="text-align:center;">Качество</th>
+                    <th class="sortable" data-sort-key="streak" style="text-align:center;">Streak</th>
+                    <th class="sortable" data-sort-key="time" style="text-align:center;">Время</th>
+                    <th>Достижения</th>
+                    <th class="sortable" data-sort-key="zone" style="text-align:center;">Зона</th>
+                </tr>
+        """
     }
 
     private fun generateSummarySection(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String): String {
@@ -600,7 +555,8 @@ class GenerateReviewLeaderboardHtml {
     private fun generateLeaderboardRow(
         entry: ReviewLeaderboardEntry,
         index: Int,
-        maxScore: Double
+        maxScore: Double,
+        zone: String? = null
     ): String {
         val positionClass = when (index) {
             0 -> "gold"
@@ -627,12 +583,18 @@ class GenerateReviewLeaderboardHtml {
         }
 
         val timeDisplay = entry.avgTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+        val timeSortValue = entry.avgTimeToFirstComment?.toMillis() ?: Long.MAX_VALUE
         val qualityDisplay = if (entry.reviewQuality > 0) String.format(Locale.US, "%.1f", entry.reviewQuality) else "н/д"
+        // reviewQuality is 0.0 exactly when there are no approves, which the cell renders as
+        // "н/д". Sorting that as 0.0 would file it among real low values like 0.2, so it gets
+        // a sentinel that keeps "no data" at the bottom either way.
+        val qualitySortValue = if (entry.reviewQuality > 0) entry.reviewQuality.toString() else "-1"
+        val searchText = "${entry.user.name} ${entry.user.username}".lowercase()
 
         return """
-        <tr class="$rowClass">
-            <td><div class="position $positionClass">${index + 1}</div></td>
-            <td>
+        <tr class="$rowClass" data-search-text="${escapeHtml(searchText)}">
+            <td data-sort-value="${index + 1}"><div class="position $positionClass">${index + 1}</div></td>
+            <td data-sort-value="${escapeHtml(entry.user.name.lowercase())}">
                 <div class="user-cell">
                     <div class="user-avatar">$avatarHtml</div>
                     <div>
@@ -641,33 +603,33 @@ class GenerateReviewLeaderboardHtml {
                     </div>
                 </div>
             </td>
-            <td>
+            <td data-sort-value="${entry.engagementScore}">
                 <div class="score-cell" data-tooltip="Engagement Score\nАппрувы×1 + Треды×3 + Комменты×1">${String.format(Locale.US, "%.0f", entry.engagementScore)}</div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="${entry.stats.approves}">
                 <div class="metric-value">${entry.stats.approves}</div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="${entry.stats.threads}">
                 <div class="metric-value">${entry.stats.threads}</div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="${entry.stats.comments}">
                 <div class="metric-value">${entry.stats.comments}</div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="${entry.mrCoverage}">
                 <div class="metric-value" data-tooltip="MR Coverage\n${entry.stats.mrIdsWithActivity.size} из MRs">${String.format(Locale.US, "%.0f%%", entry.mrCoverage)}</div>
                 <div class="metric-bar"><div class="metric-bar-fill" style="width: ${coverageBarWidth}%"></div></div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="${entry.authorDiversity}">
                 <div class="metric-value" data-tooltip="Author Diversity\n${entry.stats.authorIdsReviewed.size} уникальных авторов">${String.format(Locale.US, "%.0f%%", entry.authorDiversity)}</div>
                 <div class="metric-bar"><div class="metric-bar-fill" style="width: ${diversityBarWidth}%"></div></div>
             </td>
-            <td class="metric-cell">
+            <td class="metric-cell" data-sort-value="$qualitySortValue">
                 <div class="metric-value" data-tooltip="Review Quality\nТредов на аппрув">$qualityDisplay</div>
             </td>
-            <td class="streak-cell">
+            <td class="streak-cell" data-sort-value="${entry.streak}">
                 <div class="streak-value $streakClass" data-tooltip="Текущая серия: ${entry.streak} дней\nМаксимальная: ${entry.maxStreak} дней">${entry.streak}🔥</div>
             </td>
-            <td class="time-cell">$timeDisplay</td>
+            <td class="time-cell" data-sort-value="$timeSortValue">$timeDisplay</td>
             <td>
                 <div class="badges-cell">
                     ${entry.badges.map { badge ->
@@ -681,6 +643,9 @@ class GenerateReviewLeaderboardHtml {
                         """<div class="badge $levelClass $easterEggClass" data-tooltip="$tooltip"><span class="badge-icon">${badge.displayIcon}</span>${badge.badge.displayName}<span class="badge-level">L${badge.level.level}</span></div>"""
                     }.joinToString("\n")}
                 </div>
+            </td>
+            <td class="metric-cell" data-sort-value="${escapeHtml(zone ?: "")}">
+                <div class="zone-badge">${escapeHtml(zone ?: "-")}</div>
             </td>
         </tr>
     """.trimIndent()
@@ -793,59 +758,5 @@ class GenerateReviewLeaderboardHtml {
                 </div>
             </div>
         """
-    }
-
-    private fun generateAvatarHtml(avatarUrl: String?, initials: String): String {
-        if (avatarUrl.isNullOrBlank() || avatarUrl == "null") {
-            return initials
-        }
-
-        return try {
-            val request = HttpRequest.newBuilder()
-                .uri(URI.create(avatarUrl))
-                .timeout(java.time.Duration.ofSeconds(5))
-                .GET()
-                .build()
-
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
-
-            if (response.statusCode() == 200 && response.body().isNotEmpty()) {
-                val base64 = Base64.getEncoder().encodeToString(response.body())
-                val mimeType = detectMimeType(response.body())
-                """<img src="data:$mimeType;base64,$base64" alt="$initials" onerror="this.parentElement.innerText='$initials'"/>"""
-            } else {
-                initials
-            }
-        } catch (e: Exception) {
-            initials
-        }
-    }
-
-    private fun detectMimeType(data: ByteArray): String {
-        return when {
-            data.size >= 8 && data[0] == 0x89.toByte() && data[1] == 0x50.toByte() -> "image/png"
-            data.size >= 3 && data[0] == 0xFF.toByte() && data[1] == 0xD8.toByte() -> "image/jpeg"
-            data.size >= 6 && data[0] == 'G'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/gif"
-            data.size >= 4 && data[0] == 'R'.code.toByte() && data[1] == 'I'.code.toByte() -> "image/webp"
-            else -> "image/png"
-        }
-    }
-
-    private fun formatDuration(duration: Duration): String {
-        val hours = duration.toHours()
-        return when {
-            hours < 1 -> "${duration.toMinutes()}м"
-            hours < 24 -> "${hours}ч"
-            else -> "${hours / 24}д ${hours % 24}ч"
-        }
-    }
-
-    private fun escapeHtml(text: String): String {
-        return text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&#39;")
     }
 }

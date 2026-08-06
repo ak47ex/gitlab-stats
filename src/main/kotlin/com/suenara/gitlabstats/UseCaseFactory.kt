@@ -153,6 +153,9 @@ class UseCaseFactory(private val repositoryFactory: RepositoryFactory) {
     val generateCommonPages: GenerateCommonPages
         get() = GenerateCommonPages()
 
+    val injectReportNavigation: InjectReportNavigation
+        get() = InjectReportNavigation()
+
     // Cross-Team Stats
     val aggregateCrossTeamStats: AggregateCrossTeamStats
         get() = AggregateCrossTeamStats(

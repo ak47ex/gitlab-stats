@@ -54,6 +54,7 @@ object L {
 
     fun error(vararg args: Any?) {
         println(args.contentToString().red)
+        args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().red) }
     }
 
     private fun enrichData(buffer: StringBuilder) {

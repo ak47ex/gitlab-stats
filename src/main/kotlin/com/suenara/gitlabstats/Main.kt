@@ -3,7 +3,7 @@ package com.suenara.gitlabstats
 import com.suenara.gitlabstats.action.*
 import com.suenara.gitlabstats.network.GitlabApi
 import com.suenara.gitlabstats.storage.ReportRegistry
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.*
 import java.io.File
 
@@ -58,11 +58,10 @@ suspend fun main(args: Array<String>) {
     })
 
     // Run all actions except build_site in parallel
+    var failedActions = 0
     if (otherActions.isNotEmpty()) {
         L.info("Running ${otherActions.size} report actions...")
-        Environment.IO_SCOPE.launch {
-            actionController.run(otherActions)
-        }.join()
+        failedActions += runBatch(actionController, otherActions)
     }
 
     // Save report registry before building site
@@ -71,10 +70,36 @@ suspend fun main(args: Array<String>) {
     // Run build_site actions sequentially after all reports are done
     if (buildSiteActions.isNotEmpty()) {
         L.info("Running site builder...")
-        Environment.IO_SCOPE.launch {
-            actionController.run(buildSiteActions)
-        }.join()
+        failedActions += runBatch(actionController, buildSiteActions)
+    }
+
+    if (failedActions > 0) {
+        // Failures are isolated so the rest of the batch still produces output, which
+        // means a partial run is indistinguishable from a complete one unless the exit
+        // code says otherwise. Scripts and CI rely on this.
+        L.warn("Application finished with $failedActions failed action(s)")
+        kotlin.system.exitProcess(1)
     }
 
     L.info("Application finished!")
+}
+
+/**
+ * Runs a batch and reports how many actions failed. Individual failures are already
+ * isolated inside [ActionController]; anything surfacing here broke the batch as a whole,
+ * before per-action counting could happen.
+ *
+ * In that case the exact number is unknown - some actions may already have written their
+ * reports - so this returns 1 to mark the run as failed without claiming a count it cannot
+ * verify. The only consumer is the `failedActions > 0` check driving the exit code.
+ */
+private suspend fun runBatch(controller: ActionController, batch: JsonArray): Int {
+    return try {
+        Environment.IO_SCOPE.async { controller.run(batch) }.await()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        L.error("Batch of ${batch.size} action(s) failed as a whole: ${e.message}", e)
+        1
+    }
 }

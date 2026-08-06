@@ -1,6 +1,7 @@
 package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.ReviewLeaderboardResult
+import com.suenara.gitlabstats.util.ZoneClassifier
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -10,7 +11,12 @@ import java.time.format.DateTimeFormatter
  */
 class WriteLeaderboardToFile {
 
-    operator fun invoke(fileName: String, result: ReviewLeaderboardResult) {
+    operator fun invoke(
+        fileName: String,
+        result: ReviewLeaderboardResult,
+        zoneNames: List<String> = ZoneClassifier.DEFAULT_ZONE_NAMES,
+        zoneMultipliers: List<Double> = ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
+    ) {
         val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         val date = LocalDate.now().format(dateFormatter)
 
@@ -19,12 +25,14 @@ class WriteLeaderboardToFile {
 
         val file = File(dir, "$date $fileName.csv")
 
+        val zones = ZoneClassifier.classify(result.entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+
         val content = buildString {
             // Header
-            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Среднее время,Достижения")
+            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Среднее время,Достижения,Зона")
 
             // Data rows
-            result.entries.forEach { entry ->
+            result.entries.forEachIndexed { index, entry ->
                 val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
                 val avgTime = entry.avgTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
                 val quality = if (entry.reviewQuality > 0) String.format("%.2f", entry.reviewQuality) else "н/д"
@@ -43,12 +51,17 @@ class WriteLeaderboardToFile {
                     "${entry.streak}," +
                     "${entry.maxStreak}," +
                     "$avgTime," +
-                    "\"$badges\""
+                    "\"$badges\"," +
+                    "\"${escapeCsv(zones.getOrElse(index) { "-" })}\""
                 )
             }
         }
 
         file.writeText(content)
+    }
+
+    private fun escapeCsv(value: String): String {
+        return value.replace("\"", "\"\"")
     }
 
     private fun formatDuration(duration: java.time.Duration): String {

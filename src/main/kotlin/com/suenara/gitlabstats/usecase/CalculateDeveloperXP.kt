@@ -63,10 +63,14 @@ class CalculateDeveloperXP {
         // Quality bonus (based on qualityScore from UserFullStats)
         val qualityBonus = (stats.qualityScore * XPConfig.QUALITY_BONUS_MULTIPLIER / 10).toLong()
 
-        // Streak bonus
+        // Streak bonus - anchored on the last date with recorded activity in this stats slice,
+        // not on today: a report about a past period must not compute a streak that always
+        // reads 0 just because "today" falls outside the period being reported on
+        // (plan warm-yawning-kazoo.md, priority 3.3).
+        val streakPeriodEnd = stats.dailyActivity.keys.maxOrNull() ?: LocalDate.now()
         val streak = StreakCalculator.calculateCurrentStreak(
             stats.dailyActivity,
-            LocalDate.now()
+            streakPeriodEnd
         )
         val streakBonus = streak * XPConfig.XP_PER_STREAK_DAY
 

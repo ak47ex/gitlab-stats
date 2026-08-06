@@ -3,6 +3,9 @@ package com.suenara.gitlabstats.usecase
 import com.suenara.gitlabstats.model.ReportCategory
 import com.suenara.gitlabstats.model.ReportMetadata
 import com.suenara.gitlabstats.storage.ReportRegistry
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.ReportScripts
+import com.suenara.gitlabstats.usecase.html.ReportStyles
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -48,12 +51,10 @@ class GenerateSiteIndex {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>$title</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             display: flex;
         }
 
@@ -342,6 +343,12 @@ class GenerateSiteIndex {
             color: #888;
             margin-top: 4px;
         }
+
+        /* Search */
+        ${ReportStyles.SEARCH_INPUT_CSS}
+        .search-container {
+            margin-bottom: 25px;
+        }
     </style>
 </head>
 <body>
@@ -406,9 +413,25 @@ class GenerateSiteIndex {
                 <p>Пока нет сгенерированных отчётов</p>
                 <p style="font-size: 12px; margin-top: 10px;">Запустите действия для генерации отчётов</p>
             </div>
-            """ else generateAllReports(groupedByProject)}
+            """ else """
+            <div class="search-container">
+                <input
+                    type="text"
+                    class="search-input"
+                    placeholder="Поиск по названию или проекту..."
+                    data-search-target=".project-report-item"
+                    data-search-groups=".project-group"
+                >
+            </div>
+            ${generateAllReports(groupedByProject)}
+            """}
         </section>
     </main>
+
+    <script>
+        ${ReportScripts.SEARCH_FILTER_JS}
+        initSearchFilters();
+    </script>
 </body>
 </html>
 """.trimIndent()
@@ -478,8 +501,9 @@ class GenerateSiteIndex {
                     ${reports.map { report ->
                         val icon = getCategoryIcon(report.category)
                         val formattedDate = dateFormatter.format(report.generatedAt)
+                        val searchText = "${report.name} ${projectName}".lowercase()
                         """
-                        <a href="${report.htmlFilePath}" class="project-report-item">
+                        <a href="${report.htmlFilePath}" class="project-report-item" data-search-text="${escapeHtml(searchText)}">
                             <div class="project-report-info">
                                 <span class="project-report-icon">$icon</span>
                                 <span class="project-report-name">${escapeHtml(report.name)}</span>
@@ -520,11 +544,4 @@ class GenerateSiteIndex {
         ReportCategory.LLM_REPORT -> "AI"
         ReportCategory.OTHER -> "Other"
     }
-
-    private fun escapeHtml(text: String): String = text
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&#39;")
 }

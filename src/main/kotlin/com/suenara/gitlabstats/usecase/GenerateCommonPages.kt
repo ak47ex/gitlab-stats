@@ -4,7 +4,9 @@ import com.suenara.gitlabstats.model.Badge
 import com.suenara.gitlabstats.model.Quest
 import com.suenara.gitlabstats.model.QuestPeriod
 import com.suenara.gitlabstats.model.TeamAchievement
+import com.suenara.gitlabstats.usecase.html.ReportStyles
 import java.io.File
+import java.util.Locale
 
 /**
  * Generates common reference pages: badges.html, quests.html, team-achievements.html
@@ -41,12 +43,10 @@ class GenerateCommonPages {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Бейджи и уровни - Team Statistics Portal</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             padding: 20px;
         }
         .container { max-width: 1200px; margin: 0 auto; }
@@ -65,16 +65,7 @@ class GenerateCommonPages {
         }
         .header p { color: #888; }
 
-        .back-link {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            color: #4fc3f7;
-            text-decoration: none;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-        .back-link:hover { text-decoration: underline; }
+        ${ReportStyles.BACK_LINK_CSS}
 
         .badge-grid {
             display: grid;
@@ -205,7 +196,13 @@ class GenerateCommonPages {
         return when (badge) {
             Badge.SPEEDY_REVIEWER -> "${threshold}ч"
             Badge.MR_HUNTER, Badge.TEAM_PLAYER, Badge.MENTOR, Badge.QUALITY_GUARDIAN -> "${threshold.toInt()}%"
-            else -> threshold.toInt().toString()
+            // Sub-1 fractional thresholds (PERFECTIONIST, CURIOUS_CAT) would render as "0" if
+            // truncated to Int - keep one decimal for anything that isn't a whole number.
+            else -> if (threshold == threshold.toInt().toDouble()) {
+                threshold.toInt().toString()
+            } else {
+                String.format(Locale.US, "%.1f", threshold)
+            }
         }
     }
 
@@ -218,26 +215,15 @@ class GenerateCommonPages {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Квесты - Team Statistics Portal</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             padding: 20px;
         }
         .container { max-width: 1000px; margin: 0 auto; }
 
-        .back-link {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            color: #4fc3f7;
-            text-decoration: none;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-        .back-link:hover { text-decoration: underline; }
+        ${ReportStyles.BACK_LINK_CSS}
 
         .header {
             text-align: center;
@@ -365,26 +351,15 @@ class GenerateCommonPages {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Командные достижения - Team Statistics Portal</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
+        ${ReportStyles.RESET_CSS}
+        ${ReportStyles.rootPalette()}
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3e 100%);
-            color: #e0e0e0;
-            min-height: 100vh;
+            ${ReportStyles.BODY_DARK_CSS}
             padding: 20px;
         }
         .container { max-width: 1000px; margin: 0 auto; }
 
-        .back-link {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            color: #4fc3f7;
-            text-decoration: none;
-            margin-bottom: 20px;
-            font-size: 14px;
-        }
-        .back-link:hover { text-decoration: underline; }
+        ${ReportStyles.BACK_LINK_CSS}
 
         .header {
             text-align: center;

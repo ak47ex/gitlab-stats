@@ -68,9 +68,12 @@ class CalculateTeamAchievements {
         val totalMemberCount = statsList.size
         val activeMemberCount = statsList.count { it.mrTotal > 0 || it.threads > 0 || it.approves > 0 }
 
-        // Streaks
+        // Streaks - anchored on each member's own last active date, not today, so a report
+        // about a past period does not read everyone's streak as broken (same fix as
+        // CalculateDeveloperXP.kt and CalculateQuests.kt, plan warm-yawning-kazoo.md, 3.3).
         val streaks = statsList.map {
-            StreakCalculator.calculateCurrentStreak(it.dailyActivity, LocalDate.now())
+            val periodEnd = it.dailyActivity.keys.maxOrNull() ?: LocalDate.now()
+            StreakCalculator.calculateCurrentStreak(it.dailyActivity, periodEnd)
         }
         val minStreak = streaks.minOrNull() ?: 0
         val avgStreak = streaks.average().let { if (it.isNaN()) 0.0 else it }
@@ -243,6 +246,30 @@ class CalculateTeamAchievements {
                     progress = progress.coerceAtMost(1.0),
                     progressText = "Всего аппрувов: ${teamStats.totalApproves}/500",
                     value = teamStats.totalApproves.toDouble()
+                )
+            }
+
+            TeamAchievement.THOUSAND_EYES -> {
+                val achieved = teamStats.totalThreads >= 200
+                val progress = teamStats.totalThreads.toDouble() / 200.0
+                TeamAchievementStatus(
+                    achievement = achievement,
+                    achieved = achieved,
+                    progress = progress.coerceAtMost(1.0),
+                    progressText = "Всего тредов: ${teamStats.totalThreads}/200",
+                    value = teamStats.totalThreads.toDouble()
+                )
+            }
+
+            TeamAchievement.UNSTOPPABLE_SQUAD -> {
+                val achieved = teamStats.avgStreak >= 3.0
+                val progress = teamStats.avgStreak / 3.0
+                TeamAchievementStatus(
+                    achievement = achievement,
+                    achieved = achieved,
+                    progress = progress.coerceAtMost(1.0),
+                    progressText = "Средний streak: ${String.format("%.1f", teamStats.avgStreak)}/3 дней",
+                    value = teamStats.avgStreak
                 )
             }
         }
