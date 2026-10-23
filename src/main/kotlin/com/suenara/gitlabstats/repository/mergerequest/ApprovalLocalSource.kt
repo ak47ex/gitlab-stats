@@ -30,7 +30,10 @@ class ApprovalLocalSource private constructor(
      * mrState should be "merged", "closed", or "opened"
      */
     fun getApprovalStatus(projectId: Long, mrId: Long, mrState: String): ApprovalStatus? {
-        return store.callInReadTx {
+        // JSON is decoded outside the read tx: parsing holds the reader slot for the
+        // whole deserialization, which exhausts the LMDB reader pool under parallel
+        // report threads.
+        val approvalJson = store.callInReadTx {
             val compositeKey = MrApprovalCache.createKey(projectId, mrId)
             val cachedData = cacheStore.query(MrApprovalCache_.compositeKey.equal(compositeKey))
                 .build()
@@ -41,12 +44,14 @@ class ApprovalLocalSource private constructor(
             // Check if cache is valid based on MR state
             if (!isValid(cachedData, mrState)) return@callInReadTx null
 
-            // Deserialize from JSON
-            try {
-                json.decodeFromString<ApprovalStatus>(cachedData.approvalJson)
-            } catch (e: Exception) {
-                null
-            }
+            cachedData.approvalJson
+        } ?: return null
+
+        // Deserialize from JSON
+        return try {
+            json.decodeFromString<ApprovalStatus>(approvalJson)
+        } catch (e: Exception) {
+            null
         }
     }
 

@@ -30,7 +30,10 @@ class DiscussionLocalSource private constructor(
      * mrState should be "merged", "closed", or "opened"
      */
     fun getMrDiscussions(projectId: Long, mrId: Long, mrState: String): List<Discussion>? {
-        return store.callInReadTx {
+        // JSON is decoded outside the read tx: parsing holds the reader slot for the
+        // whole deserialization, which exhausts the LMDB reader pool under parallel
+        // report threads.
+        val discussionsJson = store.callInReadTx {
             val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
             val cachedData = cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
@@ -41,12 +44,14 @@ class DiscussionLocalSource private constructor(
             // Check if cache is valid based on MR state
             if (!isValid(cachedData, mrState)) return@callInReadTx null
 
-            // Deserialize discussions from JSON
-            try {
-                json.decodeFromString<List<Discussion>>(cachedData.discussionsJson)
-            } catch (e: Exception) {
-                null
-            }
+            cachedData.discussionsJson
+        } ?: return null
+
+        // Deserialize discussions from JSON
+        return try {
+            json.decodeFromString<List<Discussion>>(discussionsJson)
+        } catch (e: Exception) {
+            null
         }
     }
 

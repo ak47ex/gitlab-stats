@@ -45,7 +45,10 @@ class MergeRequestLocalSource private constructor(
      * Returns null if not cached or expired (for opened MRs).
      */
     fun getMrFromCacheByIid(projectId: Long, iid: Long, mrState: String): MergeRequest? {
-        return store.callInReadTx {
+        // JSON is decoded outside the read tx: parsing holds the reader slot for the
+        // whole deserialization, which exhausts the LMDB reader pool under parallel
+        // report threads.
+        val mrJson = store.callInReadTx {
             val cached = mrCacheStore.query(
                 MergeRequestCache_.projectId.equal(projectId)
                     .and(MergeRequestCache_.iid.equal(iid))
@@ -55,11 +58,13 @@ class MergeRequestLocalSource private constructor(
 
             if (!isValidCache(cached, mrState)) return@callInReadTx null
 
-            try {
-                json.decodeFromString<MergeRequest>(cached.mrJson)
-            } catch (e: Exception) {
-                null
-            }
+            cached.mrJson
+        } ?: return null
+
+        return try {
+            json.decodeFromString<MergeRequest>(mrJson)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -68,7 +73,8 @@ class MergeRequestLocalSource private constructor(
      * Returns null if not cached or expired (for opened MRs).
      */
     fun getMrFromCache(projectId: Long, mrId: Long, mrState: String): MergeRequest? {
-        return store.callInReadTx {
+        // Decode outside the read tx, see getMrFromCacheByIid.
+        val mrJson = store.callInReadTx {
             val compositeKey = MergeRequestCache.createKey(projectId, mrId)
             val cached = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
@@ -76,11 +82,13 @@ class MergeRequestLocalSource private constructor(
 
             if (!isValidCache(cached, mrState)) return@callInReadTx null
 
-            try {
-                json.decodeFromString<MergeRequest>(cached.mrJson)
-            } catch (e: Exception) {
-                null
-            }
+            cached.mrJson
+        } ?: return null
+
+        return try {
+            json.decodeFromString<MergeRequest>(mrJson)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -89,7 +97,8 @@ class MergeRequestLocalSource private constructor(
      * Returns full MergeRequest models from JSON cache.
      */
     fun getAllMrsFromCache(projectId: Long, state: MergeRequest.State): List<MergeRequest>? {
-        return store.callInReadTx {
+        // Decode outside the read tx, see getMrFromCacheByIid.
+        val jsonList = store.callInReadTx {
             val cached = mrCacheStore.query(
                 MergeRequestCache_.projectId.equal(projectId)
                     .and(MergeRequestCache_.mrState.equal(state.name.lowercase()))
@@ -100,12 +109,14 @@ class MergeRequestLocalSource private constructor(
 
             if (cached.isEmpty()) return@callInReadTx null
 
-            cached.mapNotNull { cacheEntry ->
-                try {
-                    json.decodeFromString<MergeRequest>(cacheEntry.mrJson)
-                } catch (e: Exception) {
-                    null
-                }
+            cached.map { it.mrJson }
+        } ?: return null
+
+        return jsonList.mapNotNull { mrJson ->
+            try {
+                json.decodeFromString<MergeRequest>(mrJson)
+            } catch (e: Exception) {
+                null
             }
         }
     }

@@ -11,9 +11,17 @@ object Box {
     // instead of refetching years of history from the API on every run.
     private const val MAX_DB_SIZE_KB = 8L * 1024 * 1024 // 8 GiB
 
+    // LMDB pins a reader slot to a thread, and the default pool of 126 slots is not
+    // enough for report generation: the coroutines run on Dispatchers.IO, which churns
+    // through hundreds of threads over a long run, and parallel fetches hold read
+    // transactions at the same time. CI hit MDB_READERS_FULL (Storage error -30790)
+    // mid-run. ObjectBox docs recommend raising max readers for many-threaded apps.
+    private const val MAX_READERS = 512
+
     val store: io.objectbox.BoxStore = MyObjectBox.builder()
         .name("gitlab-db")
         .maxSizeInKByte(MAX_DB_SIZE_KB)
+        .maxReaders(MAX_READERS)
         .build()
 
     fun userStore(): io.objectbox.Box<UserData> = store.boxFor()
