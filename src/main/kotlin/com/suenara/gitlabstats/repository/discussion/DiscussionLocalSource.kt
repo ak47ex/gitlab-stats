@@ -34,7 +34,7 @@ class DiscussionLocalSource private constructor(
             val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
             val cachedData = cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
 
             if (cachedData == null) return@callInReadTx null
 
@@ -68,7 +68,7 @@ class DiscussionLocalSource private constructor(
             // Find existing cache entry or create new one
             val existing = cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
 
             val cacheEntry = if (existing != null) {
                 // Preserve the existing ObjectBox ID to avoid unique constraint violation
@@ -100,7 +100,7 @@ class DiscussionLocalSource private constructor(
             val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
             cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
                 .build()
-                .count() > 0
+                .use { it.count() } > 0
         }
     }
 

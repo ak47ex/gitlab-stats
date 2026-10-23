@@ -16,6 +16,11 @@ import java.time.format.DateTimeFormatter
  * Uses two caching strategies:
  * 1. Metadata cache (MergeRequestData) - for quick queries
  * 2. JSON cache (MergeRequestCache) - for full MR data
+ *
+ * Every query is closed via use{}: an unclosed Query leaks an LMDB reader
+ * slot - the GC finalizer closes the native cursor from another thread,
+ * LMDB refuses the cross-thread release and the store eventually hits
+ * MDB_READERS_FULL (Storage error -30790) under parallel report threads.
  */
 class MergeRequestLocalSource private constructor(
     private val store: io.objectbox.BoxStore,
@@ -46,7 +51,7 @@ class MergeRequestLocalSource private constructor(
                     .and(MergeRequestCache_.iid.equal(iid))
             )
                 .build()
-                .findUnique() ?: return@callInReadTx null
+                .use { it.findUnique() } ?: return@callInReadTx null
 
             if (!isValidCache(cached, mrState)) return@callInReadTx null
 
@@ -67,7 +72,7 @@ class MergeRequestLocalSource private constructor(
             val compositeKey = MergeRequestCache.createKey(projectId, mrId)
             val cached = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
-                .findUnique() ?: return@callInReadTx null
+                .use { it.findUnique() } ?: return@callInReadTx null
 
             if (!isValidCache(cached, mrState)) return@callInReadTx null
 
@@ -90,7 +95,7 @@ class MergeRequestLocalSource private constructor(
                     .and(MergeRequestCache_.mrState.equal(state.name.lowercase()))
             )
                 .build()
-                .find()
+                .use { it.find() }
                 .filter { isValidCache(it, state.name.lowercase()) }
 
             if (cached.isEmpty()) return@callInReadTx null
@@ -121,7 +126,7 @@ class MergeRequestLocalSource private constructor(
 
             val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
 
             val cacheEntry = if (existing != null) {
                 // Preserve the existing ObjectBox ID to avoid unique constraint violation
@@ -157,7 +162,7 @@ class MergeRequestLocalSource private constructor(
             val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
             val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
 
             if (existing == null) {
                 // Not cached, add it
@@ -216,7 +221,7 @@ class MergeRequestLocalSource private constructor(
         return store.callInReadTx {
             mrBox.query(MergeRequestData_.id.equal(mrId))
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
                 ?.takeIf { isValid(it) }
         }
     }
@@ -230,7 +235,7 @@ class MergeRequestLocalSource private constructor(
                 MergeRequestData_.projectId.equal(projectId).and(MergeRequestData_.iid.equal(iid))
             )
                 .build()
-                .findUnique()
+                .use { it.findUnique() }
                 ?.takeIf { isValid(it) }
         }
     }
@@ -245,7 +250,7 @@ class MergeRequestLocalSource private constructor(
                     .and(MergeRequestData_.state.equal(state.name.lowercase()))
             )
                 .build()
-                .find()
+                .use { it.find() }
                 .filter { isValid(it) }
         }
     }
@@ -308,7 +313,7 @@ class MergeRequestLocalSource private constructor(
         return store.callInReadTx {
             discussionStore.query(MrDiscussionData_.mrId.equal(mrId))
                 .build()
-                .find()
+                .use { it.find() }
         }
     }
 
@@ -328,7 +333,7 @@ class MergeRequestLocalSource private constructor(
         return store.callInReadTx {
             approvalStore.query(MrApprovalData_.mrId.equal(mrId))
                 .build()
-                .find()
+                .use { it.find() }
         }
     }
 
