@@ -436,7 +436,7 @@
     },
     {
       "id": "9:5859163780950753547",
-      "lastPropertyId": "8:4089345010170200888",
+      "lastPropertyId": "9:5631177155981478833",
       "name": "MergeRequestCache",
       "properties": [
         {
@@ -448,9 +448,7 @@
         {
           "id": "2:8562902134879953972",
           "name": "mrId",
-          "indexId": "3:704865347851550886",
-          "type": 6,
-          "flags": 40
+          "type": 6
         },
         {
           "id": "3:8014567169803803707",
@@ -481,13 +479,20 @@
           "id": "8:4089345010170200888",
           "name": "cachedAt",
           "type": 6
+        },
+        {
+          "id": "9:5631177155981478833",
+          "name": "compositeKey",
+          "indexId": "7:219666245221426373",
+          "type": 9,
+          "flags": 2080
         }
       ],
       "relations": []
     },
     {
       "id": "10:2779571758470665538",
-      "lastPropertyId": "6:2107958108494557659",
+      "lastPropertyId": "7:1467061050321729030",
       "name": "MrApprovalCache",
       "properties": [
         {
@@ -499,9 +504,7 @@
         {
           "id": "2:4644914894907460002",
           "name": "mrId",
-          "indexId": "4:3772242278794740965",
-          "type": 6,
-          "flags": 40
+          "type": 6
         },
         {
           "id": "3:3621836175732420871",
@@ -522,6 +525,13 @@
           "id": "6:2107958108494557659",
           "name": "cachedAt",
           "type": 6
+        },
+        {
+          "id": "7:1467061050321729030",
+          "name": "compositeKey",
+          "indexId": "8:5090876517849229576",
+          "type": 9,
+          "flags": 2080
         }
       ],
       "relations": []
@@ -574,14 +584,16 @@
     }
   ],
   "lastEntityId": "11:5364322968064476838",
-  "lastIndexId": "6:3713410529562981091",
+  "lastIndexId": "8:5090876517849229576",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
   "modelVersion": 5,
   "modelVersionParserMinimum": 5,
   "retiredEntityUids": [],
   "retiredIndexUids": [
-    8869710753657849410
+    8869710753657849410,
+    3772242278794740965,
+    704865347851550886
   ],
   "retiredPropertyUids": [],
   "retiredRelationUids": [],

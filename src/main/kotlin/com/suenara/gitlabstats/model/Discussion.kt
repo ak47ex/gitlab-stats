@@ -33,5 +33,6 @@ data class DiscussionNote(
     val resolvable: Boolean = false,
     val resolved: Boolean = false,
     @SerialName("resolved_by") val resolvedBy: User? = null,
+    @SerialName("resolved_at") val resolvedAt: String? = null,
     val type: String? = null,
 )

@@ -41,6 +41,11 @@ class DiscussionLocalSource private constructor(
 
             if (cachedData == null) return@callInReadTx null
 
+            // Version check must happen BEFORE isValid: merged/closed entries are
+            // always "valid" by TTL rules, so only the version can invalidate them.
+            // Old v1 records lack resolved_at in discussionsJson and must be re-fetched.
+            if (cachedData.cacheVersion != MrDiscussionsCache.CURRENT_VERSION) return@callInReadTx null
+
             // Check if cache is valid based on MR state
             if (!isValid(cachedData, mrState)) return@callInReadTx null
 
@@ -81,6 +86,7 @@ class DiscussionLocalSource private constructor(
                     this.mrState = mrState
                     this.discussionsJson = discussionsJson
                     this.cachedAt = now
+                    this.cacheVersion = MrDiscussionsCache.CURRENT_VERSION
                 }
             } else {
                 MrDiscussionsCache(
@@ -89,7 +95,8 @@ class DiscussionLocalSource private constructor(
                     projectId = projectId,
                     mrState = mrState,
                     discussionsJson = discussionsJson,
-                    cachedAt = now
+                    cachedAt = now,
+                    cacheVersion = MrDiscussionsCache.CURRENT_VERSION
                 )
             }
 

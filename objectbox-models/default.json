@@ -538,7 +538,7 @@
     },
     {
       "id": "11:5364322968064476838",
-      "lastPropertyId": "7:1918704015504394600",
+      "lastPropertyId": "8:2277736193413982754",
       "name": "MrDiscussionsCache",
       "properties": [
         {
@@ -578,6 +578,11 @@
           "indexId": "6:3713410529562981091",
           "type": 9,
           "flags": 2080
+        },
+        {
+          "id": "8:2277736193413982754",
+          "name": "cacheVersion",
+          "type": 6
         }
       ],
       "relations": []
