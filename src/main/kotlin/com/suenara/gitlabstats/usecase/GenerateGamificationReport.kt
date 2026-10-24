@@ -1,7 +1,9 @@
 package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.DeveloperXP
+import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.QuestPeriod
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.TeamAchievementStatus
 import com.suenara.gitlabstats.model.TeamAchievementsResult
 import com.suenara.gitlabstats.model.UserQuest
@@ -17,6 +19,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
+ * One interval view of the gamification report: stats, quest statuses and team
+ * achievements computed for that window (quests anchor their windows to
+ * [window].end - the existing questPeriodEnd mechanism).
+ */
+data class GamificationSlice(
+    val window: IntervalWindow,
+    val stats: Collection<GetFullUserStats.UserFullStats>,
+    val quests: List<UserQuestStatus>,
+    val achievements: TeamAchievementsResult
+)
+
+/**
  * Generates a comprehensive gamification report with XP, levels, quests, and team achievements.
  *
  * Also optionally generates a standalone profile page per player (see [invoke] `generateProfiles`
@@ -26,31 +40,30 @@ class GenerateGamificationReport {
 
     suspend operator fun invoke(
         fileName: String,
-        stats: Collection<GetFullUserStats.UserFullStats>,
-        questStatuses: List<UserQuestStatus>,
-        teamAchievements: TeamAchievementsResult,
+        slices: List<GamificationSlice>,
         title: String = "Gamification Report",
-        dateRange: Pair<LocalDate, LocalDate>? = null,
         generateProfiles: Boolean = false
     ) {
         val xpCalculator = CalculateDeveloperXP()
-        val userXps = stats.associateWith { xpCalculator(it) }
 
-        val (startDate, endDate) = dateRange ?: run {
-            val allDates = stats.flatMap { it.dailyActivity.keys }
-            (allDates.minOrNull() ?: LocalDate.now().minusMonths(1)) to (allDates.maxOrNull() ?: LocalDate.now())
-        }
-
-        val html = generateHtml(fileName, title, stats, userXps, questStatuses, teamAchievements, startDate to endDate, generateProfiles)
+        val html = generateHtml(fileName, title, slices, xpCalculator, generateProfiles)
         val file = File("reports/$fileName.html")
         file.parentFile.mkdirs()
         file.writeText(html)
 
         if (generateProfiles) {
-            for (userStats in stats) {
+            // Player profile pages are generated for the DEFAULT interval ("month")
+            // only - one page per player per report, not one per interval tab; the
+            // profiles exist to be linked from the report's default view.
+            val defaultSlice = slices.firstOrNull { it.window.interval == ReportInterval.MONTH } ?: slices.first()
+            val userXps = defaultSlice.stats.associateWith { xpCalculator(it) }
+            for (userStats in defaultSlice.stats) {
                 val xp = userXps[userStats] ?: continue
-                val questStatus = questStatuses.find { it.user.id == userStats.user.id }
-                val profileHtml = generateProfilePage(fileName, title, userStats, xp, questStatus, startDate to endDate)
+                val questStatus = defaultSlice.quests.find { it.user.id == userStats.user.id }
+                val profileHtml = generateProfilePage(
+                    fileName, title, userStats, xp, questStatus,
+                    defaultSlice.window.start to defaultSlice.window.end
+                )
                 val profileFile = File("reports/${profileFileName(fileName, userStats.user.username)}.html")
                 profileFile.parentFile.mkdirs()
                 profileFile.writeText(profileHtml)
@@ -78,21 +91,67 @@ class GenerateGamificationReport {
     private fun generateHtml(
         fileName: String,
         title: String,
-        stats: Collection<GetFullUserStats.UserFullStats>,
-        userXps: Map<GetFullUserStats.UserFullStats, DeveloperXP>,
-        questStatuses: List<UserQuestStatus>,
-        teamAchievements: TeamAchievementsResult,
-        dateRange: Pair<LocalDate, LocalDate>,
+        slices: List<GamificationSlice>,
+        xpCalculator: CalculateDeveloperXP,
         generateProfiles: Boolean
     ): String {
-        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
-        val (startDate, endDate) = dateRange
+        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
-        // Username breaks ties so players with equal XP keep a stable order (td-010).
-        val sortedStats = stats.sortedWith(
-            compareByDescending<GetFullUserStats.UserFullStats> { userXps[it]?.xp ?: 0L }
-                .thenBy { it.user.username }
-        )
+        // Default active tab: the "month" window when present (retro reports with an
+        // explicit date range carry a single CUSTOM window).
+        val defaultSlice = slices.firstOrNull { it.window.interval == ReportInterval.MONTH } ?: slices.first()
+
+        val tabsHtml = if (slices.size > 1) {
+            """
+            <div class="tabs-container">
+                <div class="tabs">
+                    ${slices.joinToString("\n") { slice ->
+                        val activeClass = if (slice === defaultSlice) " active" else ""
+                        val id = slice.window.interval.id
+                        """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${slice.window.interval.title}</div>"""
+                    }}
+                </div>
+            </div>
+            """
+        } else ""
+
+        fun subtitleFor(slice: GamificationSlice): String =
+            "${displayFormatter.format(slice.window.start)} — ${displayFormatter.format(slice.window.end)} • ${slice.stats.size} игроков"
+
+        // Each interval renders its own team section and player leaderboard; XP is
+        // computed per slice from that slice's stats.
+        val sliceSections = slices.joinToString("\n") { slice ->
+            val userXps = slice.stats.associateWith { xpCalculator(it) }
+            // Username breaks ties so players with equal XP keep a stable order (td-010).
+            val sortedStats = slice.stats.sortedWith(
+                compareByDescending<GetFullUserStats.UserFullStats> { userXps[it]?.xp ?: 0L }
+                    .thenBy { it.user.username }
+            )
+            val hiddenStyle = if (slice === defaultSlice) "" else """ style="display:none;""""
+            """
+            <div data-interval="${slice.window.interval.id}"$hiddenStyle>
+                ${generateTeamSection(slice.achievements)}
+
+                <div class="leaderboard-section">
+                    <div class="section-title">🏆 Лидерборд</div>
+                    <div class="leaderboard-grid">
+                        ${sortedStats.mapIndexed { index, userStats ->
+                            val profileHref = if (generateProfiles) "${profileFileName(fileName, userStats.user.username)}.html" else null
+                            generatePlayerCard(
+                                index + 1, userStats, userXps[userStats]!!,
+                                slice.quests.find { it.user.id == userStats.user.id },
+                                profileHref
+                            )
+                        }.joinToString("\n")}
+                    </div>
+                </div>
+            </div>
+            """
+        }
+
+        val intervalDataJs = slices.joinToString(",\n") { slice ->
+            """"${slice.window.interval.id}": { text: { subtitle: "${subtitleFor(slice)}" } }"""
+        }
 
         return """
 <!DOCTYPE html>
@@ -111,6 +170,9 @@ class GenerateGamificationReport {
         ${ReportStyles.BACK_LINK_CSS}
         h1 { text-align: center; margin-bottom: 10px; color: #4fc3f7; }
         .subtitle { text-align: center; color: #888; margin-bottom: 30px; }
+
+        /* Interval tabs */
+        ${ReportStyles.TABS_CSS}
 
         /* Team Section */
         .team-section {
@@ -359,19 +421,19 @@ class GenerateGamificationReport {
 <body>
     <a href="index.html" class="back-link">← На главную</a>
     <h1>$title</h1>
-    <p class="subtitle">${displayFormatter.format(startDate)} — ${displayFormatter.format(endDate)} • ${stats.size} игроков</p>
+    <p class="subtitle" data-interval-text="subtitle">${subtitleFor(defaultSlice)}</p>
 
-    ${generateTeamSection(teamAchievements)}
+    $tabsHtml
 
-    <div class="leaderboard-section">
-        <div class="section-title">🏆 Лидерборд</div>
-        <div class="leaderboard-grid">
-            ${sortedStats.mapIndexed { index, userStats ->
-                val profileHref = if (generateProfiles) "${profileFileName(fileName, userStats.user.username)}.html" else null
-                generatePlayerCard(index + 1, userStats, userXps[userStats]!!, questStatuses.find { it.user.id == userStats.user.id }, profileHref)
-            }.joinToString("\n")}
-        </div>
-    </div>
+    $sliceSections
+
+    <script>
+        const intervalData = {
+            $intervalDataJs
+        };
+
+        ${ReportScripts.INTERVAL_TABS_JS}
+    </script>
 </body>
 </html>
         """.trimIndent()

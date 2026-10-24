@@ -3,10 +3,14 @@ package com.suenara.gitlabstats.action
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
+import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.ReportCategory
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
+import com.suenara.gitlabstats.usecase.GamificationSlice
+import com.suenara.gitlabstats.usecase.ReportIntervals
 import kotlinx.serialization.json.*
 import java.time.LocalDate
 
@@ -79,38 +83,47 @@ class GenerateGamificationReportAction(
             BotUserFilter()
         }
 
-        // Collect full stats
+        // Interval windows: an explicit from_date/to_date yields a single tab with
+        // exactly that window (retro reports), otherwise the standard in-page intervals.
+        val windows = if (fromDate != null && toDate != null) {
+            listOf(IntervalWindow(ReportInterval.CUSTOM, LocalDate.parse(fromDate), LocalDate.parse(toDate)))
+        } else {
+            ReportIntervals.computeIntervalWindows(LocalDate.now())
+        }
+
+        // Collect full stats per window (same cost caveat as the user stats report:
+        // merged/closed MR data comes from the ObjectBox cache, opened MRs are
+        // effectively uncached and re-fetched per window).
         L.info("Collecting user statistics...")
         val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
-        val stats = getFullUserStats(projectId, fromDate, toDate)
+        val slices = windows.map { window ->
+            val stats = getFullUserStats(projectId, window.start.toString(), window.end.toString())
 
-        // Calculate quests
-        L.info("Calculating quests...")
-        // Anchor quest windows to the requested to_date rather than to whatever the data happens
-        // to contain: merge dates are not re-checked against the range, so one MR merged later
-        // would otherwise shift every window for every player.
-        val questPeriodEnd = toDate?.let { LocalDate.parse(it) }
-        val questStatuses = useCaseFactory.calculateQuests(stats, questPeriodEnd)
+            L.info("Calculating quests for ${window.interval.title}...")
+            // Quest windows anchor to the END of the interval (existing questPeriodEnd
+            // mechanism): merge dates are not re-checked against the range, so one MR
+            // merged later would otherwise shift every window for every player.
+            val questStatuses = useCaseFactory.calculateQuests(stats, window.end)
 
-        // Calculate team achievements
-        L.info("Calculating team achievements...")
-        val teamAchievements = useCaseFactory.calculateTeamAchievements(stats)
+            L.info("Calculating team achievements for ${window.interval.title}...")
+            val teamAchievements = useCaseFactory.calculateTeamAchievements(stats)
 
-        // Parse date range
-        val dateRange = if (fromDate != null && toDate != null) {
-            LocalDate.parse(fromDate) to LocalDate.parse(toDate)
-        } else null
+            GamificationSlice(window, stats, questStatuses, teamAchievements)
+        }
 
         // Generate gamification report
         L.info(if (generateProfiles) "Generating gamification report and player profiles..." else "Generating gamification report...")
         val title = actionName ?: "Gamification Report"
-        useCaseFactory.generateGamificationReport(output, stats, questStatuses, teamAchievements, title, dateRange, generateProfiles)
+        useCaseFactory.generateGamificationReport(output, slices, title, generateProfiles)
+
+        // Default interval: "month" (the page's default tab); retro reports have a
+        // single custom window which is then the default.
+        val defaultSlice = slices.firstOrNull { it.window.interval == ReportInterval.MONTH } ?: slices.first()
 
         // Report is registered but player profile pages are not (see
         // GenerateGamificationReport.generateProfilePage doc comment): they are linked directly
         // from this report's player cards instead, so dozens of per-player pages don't bloat the
         // cross-report navigation menu injected into every other report by InjectReportNavigation.
-        val reportDateRange = dateRange?.let { DateRange(it.first, it.second) }
         val projectDisplayName = projectName ?: "Project $projectId"
 
         reportRegistry?.register(
@@ -119,7 +132,7 @@ class GenerateGamificationReportAction(
             outputFileName = output,
             projectIds = listOf(projectId),
             projectNames = mapOf(projectId to projectDisplayName),
-            dateRange = reportDateRange,
+            dateRange = DateRange(defaultSlice.window.start, defaultSlice.window.end),
             category = ReportCategory.GAMIFICATION,
             excludeUsers = excludeUsers
         )
