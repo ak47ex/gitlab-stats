@@ -3,10 +3,13 @@ package com.suenara.gitlabstats.action
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
+import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.ReportCategory
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
+import com.suenara.gitlabstats.usecase.ReportIntervals
 import com.suenara.gitlabstats.usecase.UserFilter
 import com.suenara.gitlabstats.usecase.WhitelistUserFilter
 import com.suenara.gitlabstats.util.ZoneClassifier
@@ -100,24 +103,39 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
             else -> BotUserFilter()
         }
 
-        // Collect full stats with user filter
-        val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
-        val stats = getFullUserStats(projectId, fromDate, toDate)
+        // Interval windows: an explicit from_date/to_date yields a single tab with
+        // exactly that window (retro reports), otherwise the standard in-page intervals.
+        val windows = if (fromDate != null && toDate != null) {
+            listOf(IntervalWindow(ReportInterval.CUSTOM, LocalDate.parse(fromDate), LocalDate.parse(toDate)))
+        } else {
+            ReportIntervals.computeIntervalWindows(LocalDate.now())
+        }
 
-        // Parse date range
-        val dateRange = if (fromDate != null && toDate != null) {
-            LocalDate.parse(fromDate) to LocalDate.parse(toDate)
-        } else null
+        // Collect full stats with user filter. One GetFullUserStats call per window:
+        // for merged/closed MRs the cost is roughly a multiple of a single all-time run
+        // (MR lists and their discussions/approvals come from the ObjectBox cache), but
+        // opened MRs are NOT cached the same way (getWithChanges does not cache them at
+        // all, discussions/approvals use a 1h TTL), so every window containing opened
+        // MRs re-fetches them from the API. Accepted trade-off for a monthly run; the
+        // alternative is a collect/aggregate refactor of the 537-line GetFullUserStats.
+        val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
+        val statsByInterval = windows.map { window ->
+            window to getFullUserStats(projectId, window.start.toString(), window.end.toString())
+        }
 
         // Generate HTML
         val title = actionName ?: "GitLab User Statistics"
-        useCaseFactory.generateUserStatsHtml(output, stats, title, dateRange, zoneNames, zoneMultipliers)
+        useCaseFactory.generateUserStatsHtml(output, statsByInterval, title, zoneNames, zoneMultipliers)
 
-        // Also generate CSV summary
-        useCaseFactory.writeFullStatsToFile(output, stats, zoneNames = zoneNames, zoneMultipliers = zoneMultipliers)
+        // Default interval: "month" (the page's default tab); retro reports have a
+        // single custom window which is then the default.
+        val defaultEntry = statsByInterval.firstOrNull { it.first.interval == ReportInterval.MONTH }
+            ?: statsByInterval.first()
 
-        // Register report in registry
-        val reportDateRange = dateRange?.let { DateRange(it.first, it.second) }
+        // CSV summary mirrors the default interval
+        useCaseFactory.writeFullStatsToFile(output, defaultEntry.second, zoneNames = zoneNames, zoneMultipliers = zoneMultipliers)
+
+        // Register report in registry (dateRange = default interval window)
         val projectDisplayName = projectName ?: "Project $projectId"
 
         reportRegistry?.register(
@@ -126,7 +144,7 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
             outputFileName = output,
             projectIds = listOf(projectId),
             projectNames = mapOf(projectId to projectDisplayName),
-            dateRange = reportDateRange,
+            dateRange = DateRange(defaultEntry.first.start, defaultEntry.first.end),
             category = ReportCategory.USER_STATS,
             excludeUsers = excludeUsers
         )

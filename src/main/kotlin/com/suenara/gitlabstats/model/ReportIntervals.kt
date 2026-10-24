@@ -17,7 +17,11 @@ enum class ReportInterval(val id: String, val title: String) {
     QUARTER("quarter", "Квартал"),
     HALF_YEAR("half-year", "Полугодие"),
     REPORT_HALF("report-half", "Отчётное полугодие"),
-    ALL_TIME("all-time", "Всё время");
+    ALL_TIME("all-time", "Всё время"),
+    // Not part of computeIntervalWindows: used only when a report declares explicit
+    // from_date/to_date (retro reports) - the page then shows a single tab with
+    // exactly that window.
+    CUSTOM("custom", "Период");
 
     companion object {
         /**

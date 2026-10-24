@@ -1,6 +1,8 @@
 package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.JsonFactory
+import com.suenara.gitlabstats.model.IntervalWindow
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
@@ -31,49 +33,79 @@ class GenerateUserStatsHtml {
 
     suspend operator fun invoke(
         fileName: String,
-        stats: Collection<GetFullUserStats.UserFullStats>,
+        statsByInterval: List<Pair<IntervalWindow, Collection<GetFullUserStats.UserFullStats>>>,
         title: String = "GitLab Statistics",
-        dateRange: Pair<LocalDate, LocalDate>? = null,
         zoneNames: List<String> = ZoneClassifier.DEFAULT_ZONE_NAMES,
         zoneMultipliers: List<Double> = ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
     ) {
-        val html = generateHtml(title, stats, dateRange, zoneNames, zoneMultipliers)
+        val html = generateHtml(title, statsByInterval, zoneNames, zoneMultipliers)
         val file = File("reports/$fileName.html")
         file.parentFile.mkdirs()
         file.writeText(html)
 
-        // Output artifact for this report's own inline JS (see generateStatsJson usage
+        // Output artifact for this report's own inline JS (see buildStatsJson usage
         // below), not a source for further calculations - see plan warm-yawning-kazoo.md,
-        // priority 1.3 / 2.2.
+        // priority 1.3 / 2.2. Keyed by interval id: { "week": {userId: dto}, ... }.
         val jsonFile = File("reports/$fileName.json")
-        jsonFile.writeText(buildStatsJson(stats))
+        jsonFile.writeText(buildStatsJson(statsByInterval))
     }
 
     private fun generateHtml(
         title: String,
-        stats: Collection<GetFullUserStats.UserFullStats>,
-        dateRange: Pair<LocalDate, LocalDate>?,
+        statsByInterval: List<Pair<IntervalWindow, Collection<GetFullUserStats.UserFullStats>>>,
         zoneNames: List<String>,
         zoneMultipliers: List<Double>
     ): String {
         val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM")
+        val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
-        val (startDate, endDate) = dateRange ?: run {
-            val allDates = stats.flatMap { it.dailyActivity.keys }
-            (allDates.minOrNull() ?: LocalDate.now().minusMonths(1)) to (allDates.maxOrNull() ?: LocalDate.now())
+        // Default active tab: the "month" window when present (retro reports with an
+        // explicit date range carry a single CUSTOM window).
+        val defaultWindow = statsByInterval.firstOrNull { it.first.interval == ReportInterval.MONTH }?.first
+            ?: statsByInterval.first().first
+
+        val tabsHtml = if (statsByInterval.size > 1) {
+            """
+            <div class="tabs-container">
+                <div class="tabs">
+                    ${statsByInterval.joinToString("\n") { (window, _) ->
+                        val activeClass = if (window === defaultWindow) " active" else ""
+                        val id = window.interval.id
+                        """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${window.interval.title}</div>"""
+                    }}
+                </div>
+            </div>
+            """
+        } else ""
+
+        // Each interval renders its own card grid: average card, zones and calendars are
+        // computed per window (stats come from a separate GetFullUserStats call per window).
+        val sliceContainers = statsByInterval.joinToString("\n") { (window, stats) ->
+            val statsList = stats.toList()
+            // Zones are cut relative to the team median score - the list is already sorted
+            // by score (see GetFullUserStats), so zone-by-index aligns with zone-by-score.
+            val zones = ZoneClassifier.classify(statsList.map { it.score.toDouble() }, zoneNames, zoneMultipliers)
+            val avgStats = calculateAverageUser(stats)
+            val maxActivity = stats.maxOfOrNull { it.dailyActivity.values.maxOrNull() ?: 0 } ?: 1
+            val maxScore = stats.maxOfOrNull { it.score }.takeIf { it != null && it > 0 } ?: 1L
+            val hiddenStyle = if (window === defaultWindow) "" else """ style="display:none;""""
+            """
+            <div class="stats-grid" data-interval="${window.interval.id}"$hiddenStyle>
+                ${generateUserCard(0, avgStats, window.start, window.end, maxActivity, maxScore, dateFormatter, isAverage = true)}
+                ${statsList.mapIndexed { index, user ->
+                    generateUserCard(index + 1, user, window.start, window.end, maxActivity, maxScore, dateFormatter, zone = zones[index])
+                }.joinToString("\n")}
+            </div>
+            """
         }
 
-        val maxActivity = stats.maxOfOrNull { it.dailyActivity.values.maxOrNull() ?: 0 } ?: 1
-        val maxScore = stats.maxOfOrNull { it.score }.takeIf { it != null && it > 0 } ?: 1L
+        fun subtitleFor(window: IntervalWindow, stats: Collection<GetFullUserStats.UserFullStats>): String =
+            "${displayFormatter.format(window.start)} — ${displayFormatter.format(window.end)} • ${stats.size} разработчиков"
 
-        // Zones are cut relative to the team median score - the list is already sorted by
-        // score (see GetFullUserStats), so zone-by-index aligns with zone-by-score.
-        val statsList = stats.toList()
-        val zones = ZoneClassifier.classify(statsList.map { it.score.toDouble() }, zoneNames, zoneMultipliers)
-
-        // Calculate average user
-        val avgStats = calculateAverageUser(stats)
+        val defaultStats = statsByInterval.first { it.first === defaultWindow }.second
+        val intervalDataJs = statsByInterval.joinToString(",\n") { (window, stats) ->
+            """"${window.interval.id}": { text: { subtitle: "${subtitleFor(window, stats)}" } }"""
+        }
 
         return """
 <!DOCTYPE html>
@@ -92,6 +124,10 @@ class GenerateUserStatsHtml {
         ${ReportStyles.BACK_LINK_CSS}
         h1 { text-align: center; margin-bottom: 10px; color: #4fc3f7; }
         .subtitle { text-align: center; color: #888; margin-bottom: 30px; }
+
+        /* Interval tabs */
+        ${ReportStyles.TABS_CSS}
+
         .comparison-panel {
             position: fixed;
             top: 0;
@@ -357,14 +393,11 @@ class GenerateUserStatsHtml {
 <body>
     <a href="index.html" class="back-link">← На главную</a>
     <h1>$title</h1>
-    <p class="subtitle">${displayFormatter.format(startDate)} — ${displayFormatter.format(endDate)} • ${stats.size} разработчиков</p>
+    <p class="subtitle" data-interval-text="subtitle">${subtitleFor(defaultWindow, defaultStats)}</p>
 
-    <div class="stats-grid">
-        ${generateUserCard(0, avgStats, startDate, endDate, maxActivity, maxScore, dateFormatter, isAverage = true)}
-        ${statsList.mapIndexed { index, user ->
-            generateUserCard(index + 1, user, startDate, endDate, maxActivity, maxScore, dateFormatter, zone = zones[index])
-        }.joinToString("\n")}
-    </div>
+    $tabsHtml
+
+    $sliceContainers
 
     <button class="compare-btn" id="compareBtn" onclick="openComparison()">Сравнить выбранных</button>
 
@@ -377,12 +410,29 @@ class GenerateUserStatsHtml {
     </div>
 
     <script>
-        const allStats = ${generateStatsJson(stats)};
-        const avgStatsData = ${generateStatsJson(listOf(avgStats))};
+        const intervalData = {
+            $intervalDataJs
+        };
+
+        // Stats per interval, keyed userId -> dto; the comparison panel reads the
+        // ACTIVE interval's map (activeStats), so compared users always come from the
+        // same window the viewer is looking at.
+        const intervalStats = ${escapeJsonForInlineScript(buildStatsJson(statsByInterval))};
+        let activeStats = intervalStats["${defaultWindow.interval.id}"] || {};
         let selectedUsers = new Set();
 
         ${ReportScripts.ESCAPE_HTML_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
+        ${ReportScripts.INTERVAL_TABS_JS}
+
+        // Interval switch also repoints the comparison data source and drops the
+        // selection made in the previous interval - its cards are not visible anymore.
+        const baseShowInterval = showInterval;
+        showInterval = function(id) {
+            baseShowInterval(id);
+            activeStats = intervalStats[id] || {};
+            clearSelection();
+        };
 
         // ESC key closes the comparison panel and clears the selection in the list -
         // otherwise selectedUsers stays populated and cards keep the "selected" class
@@ -435,7 +485,7 @@ class GenerateUserStatsHtml {
 
         function renderComparison() {
             const userIds = Array.from(selectedUsers);
-            const users = userIds.map(id => allStats[id]).filter(Boolean);
+            const users = userIds.map(id => activeStats[id]).filter(Boolean);
             // Render comparison chart
             const content = document.getElementById('comparisonContent');
             content.innerHTML = generateComparisonChart(users);
@@ -621,18 +671,12 @@ class GenerateUserStatsHtml {
         )
     }
 
-    /**
-     * Serializes stats into a JSON string safe to inline directly into an HTML
-     * `<script>` block (see [escapeJsonForInlineScript]).
-     */
-    private fun generateStatsJson(stats: Collection<GetFullUserStats.UserFullStats>): String {
-        return escapeJsonForInlineScript(buildStatsJson(stats))
-    }
-
-    /** Serializes stats into a plain JSON string, e.g. for writing to a standalone `.json` file. */
-    private fun buildStatsJson(stats: Collection<GetFullUserStats.UserFullStats>): String {
-        val statsById = stats.associate { it.user.id.toString() to it.toJsonDto() }
-        return json.encodeToString(statsById)
+    /** Serializes per-interval stats into a plain JSON string, keyed interval id -> userId -> dto. */
+    private fun buildStatsJson(statsByInterval: List<Pair<IntervalWindow, Collection<GetFullUserStats.UserFullStats>>>): String {
+        val byInterval = statsByInterval.associate { (window, stats) ->
+            window.interval.id to stats.associate { it.user.id.toString() to it.toJsonDto() }
+        }
+        return json.encodeToString(byInterval)
     }
 
     @Serializable
