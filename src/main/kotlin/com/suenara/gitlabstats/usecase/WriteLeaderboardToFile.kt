@@ -1,6 +1,6 @@
 package com.suenara.gitlabstats.usecase
 
-import com.suenara.gitlabstats.model.ReviewLeaderboardResult
+import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
 import com.suenara.gitlabstats.util.ZoneClassifier
 import java.io.File
 import java.time.LocalDate
@@ -8,12 +8,16 @@ import java.time.format.DateTimeFormatter
 
 /**
  * Writes leaderboard results to CSV file.
+ *
+ * Takes the entries of one interval slice (the default "month" tab of the page), not
+ * the whole result: the CSV mirrors what the report shows by default, and nothing
+ * downstream reads these files (reports are write-only artifacts).
  */
 class WriteLeaderboardToFile {
 
     operator fun invoke(
         fileName: String,
-        result: ReviewLeaderboardResult,
+        entries: List<ReviewLeaderboardEntry>,
         zoneNames: List<String> = ZoneClassifier.DEFAULT_ZONE_NAMES,
         zoneMultipliers: List<Double> = ZoneClassifier.DEFAULT_MEDIAN_MULTIPLIERS
     ) {
@@ -25,14 +29,14 @@ class WriteLeaderboardToFile {
 
         val file = File(dir, "$date $fileName.csv")
 
-        val zones = ZoneClassifier.classify(result.entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+        val zones = ZoneClassifier.classify(entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
 
         val content = buildString {
             // Header
             appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Медиана до 1-го коммента,Медиана резолва своих тредов,Достижения,Зона")
 
             // Data rows
-            result.entries.forEachIndexed { index, entry ->
+            entries.forEachIndexed { index, entry ->
                 val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
                 val avgTime = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
                 val selfResolveTime = entry.medianSelfResolveTime?.let { formatDuration(it) } ?: "н/д"

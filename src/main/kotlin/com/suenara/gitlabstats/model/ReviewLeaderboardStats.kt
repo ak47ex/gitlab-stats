@@ -70,7 +70,7 @@ data class DatedAuthorActivity(
 /**
  * A single reviewer activity timestamp within one MR, filed under [date] for quantum-period
  * filtering. Multiple entries per MR are reduced to a first/last span when recomputing
- * MARATHON_RUNNER's metric for a quantum (see GetReviewLeaderboard.calculateQuantumEntries).
+ * MARATHON_RUNNER's metric for a window (see GetReviewLeaderboard.calculateSliceEntries).
  */
 data class DatedMrActivitySpan(
     val mrId: Long,
@@ -106,19 +106,30 @@ data class ReviewLeaderboardEntry(
 
 /**
  * Complete leaderboard result with team statistics.
+ *
+ * The master window ([periodStart]..[periodEnd]) is the range the data was collected
+ * over (explicit from_date/to_date for retro reports, otherwise all time); [slices]
+ * are the in-page interval views computed by filtering the dated lists to each window.
  */
 data class ReviewLeaderboardResult(
     val periodStart: LocalDate,
     val periodEnd: LocalDate,
-    val quantumStart: LocalDate?,           // Start of current quantum (week/two-weeks/month)
-    val quantumEnd: LocalDate?,             // End of current quantum
     val entries: List<ReviewLeaderboardEntry>,
-    val quantumEntries: List<ReviewLeaderboardEntry>, // Stats for last quantum only
+    val slices: List<LeaderboardSlice>,     // In-page interval views (week/month/...)
     val totalMrCount: Int,
     val totalAuthorCount: Int,
-    val quantumMrCount: Int,                // MR count for quantum period
-    val quantumAuthorCount: Int,            // Author count for quantum period
     val teamStats: TeamStats,
+)
+
+/**
+ * One interval view of the leaderboard: entries recalculated for the window
+ * (dated lists filtered, badges and positions rebuilt), already positioned.
+ */
+data class LeaderboardSlice(
+    val window: IntervalWindow,
+    val entries: List<ReviewLeaderboardEntry>,
+    val mrCount: Int,
+    val authorCount: Int
 )
 
 /**

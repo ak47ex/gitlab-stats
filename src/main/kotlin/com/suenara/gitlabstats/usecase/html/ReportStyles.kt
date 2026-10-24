@@ -168,6 +168,40 @@ object ReportStyles {
         .search-input:focus { border-color: var(--accent); }
     """
 
+    /**
+     * Pill-style tab row for switching between in-page interval slices
+     * (see [ReportScripts.INTERVAL_TABS_JS]). The active tab gets the accent gradient;
+     * generators override colors via their own `.tab.active` rule when needed.
+     */
+    const val TABS_CSS = """
+        .tabs-container {
+            max-width: 1200px;
+            margin: 0 auto 20px;
+        }
+        .tabs {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .tab {
+            padding: 10px 24px;
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+        .tab:hover { background: rgba(255,255,255,0.1); }
+        .tab.active {
+            background: linear-gradient(135deg, #4fc3f7 0%, #7c4dff 100%);
+            color: #fff;
+            border-color: transparent;
+        }
+    """
+
     /** Summary stat cards row (used by leaderboard and cross-team summary sections). */
     const val SUMMARY_SECTION_CSS = """
         .summary-grid {

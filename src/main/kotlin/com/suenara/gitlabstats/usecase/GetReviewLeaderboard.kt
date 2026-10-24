@@ -38,30 +38,6 @@ class GetReviewLeaderboard(
 ) {
     private val isoFormatter = DateTimeFormatter.ISO_DATE_TIME
 
-    /**
-     * Period quantum for tracking current progress.
-     */
-    enum class Period {
-        DAY, WEEK, TWO_WEEKS, MONTH;
-
-        companion object {
-            fun fromString(value: String?): Period = when (value?.lowercase()) {
-                "day", "daily" -> DAY
-                "week", "weekly" -> WEEK
-                "two-weeks", "two-week", "biweekly" -> TWO_WEEKS
-                "month", "monthly" -> MONTH
-                else -> WEEK // Default to week
-            }
-        }
-
-        fun getQuantumStart(periodEnd: LocalDate): LocalDate = when (this) {
-            DAY -> periodEnd
-            WEEK -> periodEnd.minusDays(6) // 7 days including end
-            TWO_WEEKS -> periodEnd.minusDays(13) // 14 days including end
-            MONTH -> periodEnd.minusDays(29) // 30 days including end
-        }
-    }
-
     private data class MrProcessingResult(
         val mrIid: Long,
         val authorId: Long,
@@ -74,30 +50,29 @@ class GetReviewLeaderboard(
         projectName: String,
         fromDate: String? = null,
         toDate: String? = null,
-        period: String? = null,
         excludeUsers: Set<String> = emptySet(),
         includeUsers: Set<String> = emptySet()
     ): ReviewLeaderboardResult {
         val projectId = projectRepository.find(projectName).first().id
-        return invoke(projectId, fromDate, toDate, period, excludeUsers, includeUsers)
+        return invoke(projectId, fromDate, toDate, excludeUsers, includeUsers)
     }
 
     suspend operator fun invoke(
         projectId: Long,
         fromDate: String? = null,
         toDate: String? = null,
-        period: String? = null,
         excludeUsers: Set<String> = emptySet(),
         includeUsers: Set<String> = emptySet()
     ): ReviewLeaderboardResult {
         L.info("Fetching merge requests for leaderboard...")
 
-        val periodStart = fromDate?.let { LocalDate.parse(it) } ?: LocalDate.now().minusMonths(1)
+        // Master window: explicit from_date/to_date for retro reports, otherwise "all
+        // time" via the early sentinel date. Always bounded by explicit dates: the
+        // repository's ALL-state query only takes the cache early-return path when NO
+        // date filters are present, and that path serves merged MRs only - opened MRs
+        // would be silently lost (see ReportInterval.ALL_TIME_START).
+        val periodStart = fromDate?.let { LocalDate.parse(it) } ?: ReportInterval.ALL_TIME_START
         val periodEnd = toDate?.let { LocalDate.parse(it) } ?: LocalDate.now()
-
-        val periodType = Period.fromString(period)
-        val quantumStart = periodType.getQuantumStart(periodEnd)
-        val quantumEnd = periodEnd
 
         // Build combined user filter
         val effectiveFilter = when {
@@ -118,8 +93,8 @@ class GetReviewLeaderboard(
         // Fetch all MRs in period
         val query = MergeRequestRemoteSource.Query(
             state = MergeRequest.State.ALL,
-            createdAfter = fromDate,
-            createdBefore = toDate
+            createdAfter = periodStart.toString(),
+            createdBefore = periodEnd.toString()
         )
         val allMergeRequests = mergeRequestRepository.getAll(projectId, query)
         L.info("Found ${allMergeRequests.size} merge requests")
@@ -300,51 +275,54 @@ class GetReviewLeaderboard(
             // Username breaks ties so equal scores keep a stable order between runs (td-010).
             .sortedWith(compareByDescending<ReviewLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
-        // Calculate quantum entries with proper recalculation
-        val quantumMrCount = mergeRequests.count { mr ->
-            val created = parseDate(mr.createdAt)
-            created != null && isInDateRange(created, quantumStart, quantumEnd)
-        }
-        val quantumAuthorCount = mergeRequests
-            .filter { mr ->
-                val created = parseDate(mr.createdAt)
-                created != null && isInDateRange(created, quantumStart, quantumEnd)
-            }
-            .map { it.author.id }
-            .toSet()
-            .size
-
-        val quantumEntries = calculateQuantumEntries(
-            entries = entries,
-            quantumStart = quantumStart,
-            quantumEnd = quantumEnd,
-            quantumMrCount = quantumMrCount,
-            quantumAuthorCount = quantumAuthorCount
-        )
-
-        // Calculate team stats
-        val teamStats = calculateTeamStats(entries, periodStart, periodEnd)
-
         // Assign positions
         val positionedEntries = entries.mapIndexed { index, entry ->
             entry.copy(position = index + 1)
         }
 
-        val positionedQuantumEntries = quantumEntries.mapIndexed { index, entry ->
-            entry.copy(position = index + 1)
+        // In-page interval slices: every dated list is filtered to the window and the
+        // entries are rebuilt from the filtered stats, so each tab is a full recalc,
+        // not a cosmetic subset of the master table.
+        val slices = ReportIntervals.computeIntervalWindows(periodEnd).map { window ->
+            val sliceMrCount = mergeRequests.count { mr ->
+                val created = parseDate(mr.createdAt)
+                created != null && isInDateRange(created, window.start, window.end)
+            }
+            val sliceAuthorCount = mergeRequests
+                .filter { mr ->
+                    val created = parseDate(mr.createdAt)
+                    created != null && isInDateRange(created, window.start, window.end)
+                }
+                .map { it.author.id }
+                .toSet()
+                .size
+
+            val sliceEntries = calculateSliceEntries(
+                entries = positionedEntries,
+                windowStart = window.start,
+                windowEnd = window.end,
+                sliceMrCount = sliceMrCount,
+                sliceAuthorCount = sliceAuthorCount
+            ).mapIndexed { index, entry -> entry.copy(position = index + 1) }
+
+            LeaderboardSlice(
+                window = window,
+                entries = sliceEntries,
+                mrCount = sliceMrCount,
+                authorCount = sliceAuthorCount
+            )
         }
+
+        // Calculate team stats
+        val teamStats = calculateTeamStats(entries, periodStart, periodEnd)
 
         return ReviewLeaderboardResult(
             periodStart = periodStart,
             periodEnd = periodEnd,
-            quantumStart = quantumStart,
-            quantumEnd = quantumEnd,
             entries = positionedEntries,
-            quantumEntries = positionedQuantumEntries,
+            slices = slices,
             totalMrCount = totalMrCount,
             totalAuthorCount = totalAuthorCount,
-            quantumMrCount = quantumMrCount,
-            quantumAuthorCount = quantumAuthorCount,
             teamStats = teamStats
         )
     }
@@ -597,69 +575,75 @@ class GetReviewLeaderboard(
         )
     }
 
-    private fun calculateQuantumEntries(
+    /**
+     * Recalculates entries for an interval window: every dated list of each entry is
+     * filtered to [windowStart]..[windowEnd] (both inclusive) and the entry is rebuilt
+     * from the filtered stats, exactly like the master entries. Reviewers without any
+     * activity in the window are dropped.
+     */
+    private fun calculateSliceEntries(
         entries: List<ReviewLeaderboardEntry>,
-        quantumStart: LocalDate,
-        quantumEnd: LocalDate,
-        quantumMrCount: Int,
-        quantumAuthorCount: Int
+        windowStart: LocalDate,
+        windowEnd: LocalDate,
+        sliceMrCount: Int,
+        sliceAuthorCount: Int
     ): List<ReviewLeaderboardEntry> {
         return entries
             .map { entry ->
-                // Filter dated data to quantum period
-                val quantumApproves = entry.stats.datedApproves.count { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumThreads = entry.stats.datedThreads.count { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumComments = entry.stats.datedComments.count { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumDetailedComments = entry.stats.datedDetailedComments.count { isInDateRange(it.date, quantumStart, quantumEnd) }
+                // Filter dated data to the window
+                val sliceApproves = entry.stats.datedApproves.count { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceThreads = entry.stats.datedThreads.count { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceComments = entry.stats.datedComments.count { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceDetailedComments = entry.stats.datedDetailedComments.count { isInDateRange(it.date, windowStart, windowEnd) }
 
-                val quantumMrIds = entry.stats.datedMrActivity
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val sliceMrIds = entry.stats.datedMrActivity
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
                     .map { it.mrId }
                     .toSet()
 
-                val quantumAuthorIds = entry.stats.datedAuthorActivity
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val sliceAuthorIds = entry.stats.datedAuthorActivity
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
                     .map { it.authorId }
                     .toSet()
 
-                val quantumActivity = entry.stats.dailyActivity.filter { (date, _) ->
-                    isInDateRange(date, quantumStart, quantumEnd)
+                val sliceActivity = entry.stats.dailyActivity.filter { (date, _) ->
+                    isInDateRange(date, windowStart, windowEnd)
                 }
 
-                val quantumLateNightActivity = entry.stats.datedLateNightActivity
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumMrActivitySpan = entry.stats.datedMrActivitySpan
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumFirstComments = entry.stats.datedFirstComments
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
-                val quantumSelfResolveDelays = entry.stats.datedSelfResolveDelays
-                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val sliceLateNightActivity = entry.stats.datedLateNightActivity
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceMrActivitySpan = entry.stats.datedMrActivitySpan
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceFirstComments = entry.stats.datedFirstComments
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceSelfResolveDelays = entry.stats.datedSelfResolveDelays
+                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
 
-                // Create new stats for quantum period
-                val quantumStats = ReviewerStats(
+                // Create new stats for the window
+                val sliceStats = ReviewerStats(
                     user = entry.user,
-                    approves = quantumApproves,
-                    threads = quantumThreads,
-                    comments = quantumComments,
-                    detailedComments = quantumDetailedComments,
-                    mrIdsWithActivity = quantumMrIds,
-                    authorIdsReviewed = quantumAuthorIds,
-                    dailyActivity = quantumActivity,
-                    datedFirstComments = quantumFirstComments,
-                    lateNightActivityCount = quantumLateNightActivity.size,
-                    totalMrEngagementHours = sumMrEngagementHours(quantumMrActivitySpan),
-                    datedApproves = entry.stats.datedApproves.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedThreads = entry.stats.datedThreads.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedComments = entry.stats.datedComments.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedDetailedComments = entry.stats.datedDetailedComments.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedMrActivity = entry.stats.datedMrActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
-                    datedLateNightActivity = quantumLateNightActivity,
-                    datedMrActivitySpan = quantumMrActivitySpan,
-                    datedSelfResolveDelays = quantumSelfResolveDelays
+                    approves = sliceApproves,
+                    threads = sliceThreads,
+                    comments = sliceComments,
+                    detailedComments = sliceDetailedComments,
+                    mrIdsWithActivity = sliceMrIds,
+                    authorIdsReviewed = sliceAuthorIds,
+                    dailyActivity = sliceActivity,
+                    datedFirstComments = sliceFirstComments,
+                    lateNightActivityCount = sliceLateNightActivity.size,
+                    totalMrEngagementHours = sumMrEngagementHours(sliceMrActivitySpan),
+                    datedApproves = entry.stats.datedApproves.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedThreads = entry.stats.datedThreads.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedComments = entry.stats.datedComments.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedDetailedComments = entry.stats.datedDetailedComments.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedMrActivity = entry.stats.datedMrActivity.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedLateNightActivity = sliceLateNightActivity,
+                    datedMrActivitySpan = sliceMrActivitySpan,
+                    datedSelfResolveDelays = sliceSelfResolveDelays
                 )
 
-                buildEntryFromStats(quantumStats, quantumMrCount, quantumAuthorCount, quantumEnd)
+                buildEntryFromStats(sliceStats, sliceMrCount, sliceAuthorCount, windowEnd)
             }
             .filter { it.stats.approves > 0 || it.stats.threads > 0 || it.stats.comments > 0 }
             // Username breaks ties so equal scores keep a stable order between runs (td-010).
@@ -752,7 +736,7 @@ class GetReviewLeaderboard(
         val firstComments: ReviewerMetrics.FirstCommentsByMr = ReviewerMetrics.FirstCommentsByMr()
         // Raw self-resolve delays of own threads, see ReviewerMetrics.selfResolveDelay.
         val datedSelfResolveDelays: MutableList<DatedDuration> = mutableListOf()
-        // Dated tracking for quantum calculations
+        // Dated tracking for interval-slice calculations
         val datedApproves: MutableList<DatedActivity> = mutableListOf()
         val datedThreads: MutableList<DatedActivity> = mutableListOf()
         val datedComments: MutableList<DatedActivity> = mutableListOf()
@@ -760,8 +744,8 @@ class GetReviewLeaderboard(
         val datedMrActivity: MutableList<DatedMrActivity> = mutableListOf()
         val datedAuthorActivity: MutableList<DatedAuthorActivity> = mutableListOf()
         // Raw per-activity timestamps backing NIGHT_OWL / MARATHON_RUNNER. Kept as flat lists
-        // (not pre-aggregated) so calculateQuantumEntries can filter by date and recompute the
-        // metric per quantum, same as every other dated* field above.
+        // (not pre-aggregated) so calculateSliceEntries can filter by date and recompute the
+        // metric per interval window, same as every other dated* field above.
         val datedLateNightActivity: MutableList<DatedActivity> = mutableListOf()
         val datedMrActivitySpan: MutableList<DatedMrActivitySpan> = mutableListOf()
 

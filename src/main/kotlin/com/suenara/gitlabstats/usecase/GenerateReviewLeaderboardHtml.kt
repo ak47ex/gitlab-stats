@@ -2,6 +2,7 @@ package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.Badge
 import com.suenara.gitlabstats.model.BadgeWithLevel
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
 import com.suenara.gitlabstats.model.ReviewLeaderboardResult
 import com.suenara.gitlabstats.model.User
@@ -42,32 +43,59 @@ class GenerateReviewLeaderboardHtml {
         zoneMultipliers: List<Double>
     ): String {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
-        val quantumFormatter = DateTimeFormatter.ofPattern("dd MMM")
 
-        val topEntry = result.entries.firstOrNull()
-        // Pooled median over the raw per-MR values of all reviewers (not a median of
-        // medians), so heavy reviewers weigh in proportionally to their MR count.
-        val avgTimeDisplay = ReviewerMetrics.medianDuration(
-            result.entries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
-        )?.let { formatDuration(it) } ?: "н/д"
+        // Default active tab is the "month" window (falls back to the first slice).
+        val defaultSlice = result.slices.firstOrNull { it.window.interval == ReportInterval.MONTH }
+            ?: result.slices.first()
 
-        // Quantum period stats
-        val quantumTopEntry = result.quantumEntries.firstOrNull()
-        val quantumAvgTimeDisplay = ReviewerMetrics.medianDuration(
-            result.quantumEntries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
-        )?.let { formatDuration(it) } ?: "н/д"
-        // Pooled median of the self-resolve delays (see ReviewerMetrics.selfResolveDelay).
-        val selfResolveDisplay = ReviewerMetrics.medianDuration(
-            result.entries.flatMap { it.stats.datedSelfResolveDelays.map { d -> d.duration } }
-        )?.let { formatDuration(it) } ?: "н/д"
-        val quantumSelfResolveDisplay = ReviewerMetrics.medianDuration(
-            result.quantumEntries.flatMap { it.stats.datedSelfResolveDelays.map { d -> d.duration } }
-        )?.let { formatDuration(it) } ?: "н/д"
+        val tabsHtml = result.slices.joinToString("\n") { slice ->
+            val activeClass = if (slice === defaultSlice) " active" else ""
+            val id = slice.window.interval.id
+            """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${slice.window.interval.title}</div>"""
+        }
 
-        // Zones are cut relative to the median engagement score, computed separately for
-        // the full period and the quantum period (each table ranks its own entries).
-        val fullZones = ZoneClassifier.classify(result.entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
-        val quantumZones = ZoneClassifier.classify(result.quantumEntries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+        // Zones are cut relative to the median engagement score, computed separately per
+        // slice (each table ranks its own entries).
+        val sliceContainers = result.slices.joinToString("\n") { slice ->
+            val zones = ZoneClassifier.classify(slice.entries.map { it.engagementScore }, zoneNames, zoneMultipliers)
+            val maxScore = slice.entries.map { it.engagementScore }.maxOrNull() ?: 1.0
+            val hiddenStyle = if (slice === defaultSlice) "" else """ style="display:none;""""
+            """
+            <div id="interval-${slice.window.interval.id}" class="leaderboard-container" data-interval="${slice.window.interval.id}"$hiddenStyle>
+                <table class="leaderboard-table" data-sortable="true">
+                    <thead>
+                        ${generateTableHeader()}
+                    </thead>
+                    <tbody>
+                        ${slice.entries.mapIndexed { index, entry ->
+                            generateLeaderboardRow(entry, index, maxScore, zones.getOrNull(index))
+                        }.joinToString("\n")}
+                    </tbody>
+                </table>
+            </div>
+            """
+        }
+
+        val searchTargets = result.slices.joinToString(", ") { "#interval-${it.window.interval.id} tbody tr" }
+
+        // Per-slice header counters and summary/recommendations markup for the shared
+        // interval-switching script (see ReportScripts.INTERVAL_TABS_JS).
+        val intervalDataJs = result.slices.joinToString(",\n") { slice ->
+            """
+            "${slice.window.interval.id}": {
+                text: {
+                    subtitle: "${displayFormatter.format(slice.window.start)} — ${displayFormatter.format(slice.window.end)}",
+                    mrCount: ${slice.mrCount},
+                    authorCount: ${slice.authorCount},
+                    reviewerCount: ${slice.entries.size}
+                },
+                html: {
+                    summary: `${generateSummarySection(slice.entries)}`,
+                    recommendations: `${generateRecommendationsSection(slice.entries)}`
+                }
+            }
+            """
+        }
 
         return """
 <!DOCTYPE html>
@@ -131,32 +159,8 @@ class GenerateReviewLeaderboardHtml {
             color: #ffd700;
         }
 
-        /* Tabs */
-        .tabs-container {
-            max-width: 1200px;
-            margin: 0 auto 20px;
-        }
-        .tabs {
-            display: flex;
-            gap: 10px;
-            justify-content: center;
-            margin-bottom: 20px;
-        }
-        .tab {
-            padding: 10px 24px;
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.1);
-            border-radius: 25px;
-            cursor: pointer;
-            font-size: 14px;
-            transition: all 0.2s;
-        }
-        .tab:hover { background: rgba(255,255,255,0.1); }
-        .tab.active {
-            background: linear-gradient(135deg, #4fc3f7 0%, #7c4dff 100%);
-            color: #fff;
-            border-color: transparent;
-        }
+        /* Interval tabs */
+        ${ReportStyles.TABS_CSS}
 
         /* Leaderboard */
         .leaderboard-container {
@@ -358,17 +362,17 @@ class GenerateReviewLeaderboardHtml {
     <a href="index.html" class="back-link">← На главную</a>
     <div class="header">
         <h1>$title</h1>
-        <p class="subtitle" id="subtitle">${displayFormatter.format(result.periodStart)} — ${displayFormatter.format(result.periodEnd)}</p>
+        <p class="subtitle" data-interval-text="subtitle">${displayFormatter.format(defaultSlice.window.start)} — ${displayFormatter.format(defaultSlice.window.end)}</p>
+        <p class="subtitle" style="font-size: 12px;">Данные страницы: ${displayFormatter.format(result.periodStart)} — ${displayFormatter.format(result.periodEnd)}</p>
         <div class="period-info" id="period-info">
-            <div class="period-badge"><strong id="mr-count">${result.totalMrCount}</strong> Merge Requests</div>
-            <div class="period-badge"><strong id="author-count">${result.totalAuthorCount}</strong> авторов</div>
-            <div class="period-badge"><strong id="reviewer-count">${result.entries.size}</strong> ревьюверов</div>
-            ${if (result.quantumStart != null) """<div class="period-badge">Текущий период: <strong>${quantumFormatter.format(result.quantumStart)} — ${quantumFormatter.format(result.quantumEnd!!)}</strong></div>""" else ""}
+            <div class="period-badge"><strong id="mr-count" data-interval-text="mrCount">${defaultSlice.mrCount}</strong> Merge Requests</div>
+            <div class="period-badge"><strong id="author-count" data-interval-text="authorCount">${defaultSlice.authorCount}</strong> авторов</div>
+            <div class="period-badge"><strong id="reviewer-count" data-interval-text="reviewerCount">${defaultSlice.entries.size}</strong> ревьюверов</div>
         </div>
     </div>
 
-    <div class="summary-section" id="summary-section">
-        ${generateSummarySection(result, topEntry, avgTimeDisplay, selfResolveDisplay)}
+    <div class="summary-section" id="summary-section" data-interval-html="summary">
+        ${generateSummarySection(defaultSlice.entries)}
     </div>
 
     <div class="search-container">
@@ -376,90 +380,28 @@ class GenerateReviewLeaderboardHtml {
             type="text"
             class="search-input"
             placeholder="Поиск по имени или username..."
-            data-search-target="#full-period tbody tr, #quantum-period tbody tr"
+            data-search-target="$searchTargets"
         >
     </div>
 
-    ${if (result.quantumEntries.isNotEmpty()) """
     <div class="tabs-container">
         <div class="tabs">
-            <div class="tab active" onclick="showTab('full')">Весь период</div>
-            <div class="tab" onclick="showTab('quantum')">Текущий ${result.quantumStart?.let { quantumFormatter.format(it) }} — ${result.quantumEnd?.let { quantumFormatter.format(it) }}</div>
+            $tabsHtml
         </div>
     </div>
-    """ else ""}
 
-    <div id="full-period" class="leaderboard-container">
-        <table class="leaderboard-table" data-sortable="true">
-            <thead>
-                ${generateTableHeader()}
-            </thead>
-            <tbody>
-                ${result.entries.mapIndexed { index, entry ->
-                    generateLeaderboardRow(entry, index, result.entries.map { it.engagementScore }.maxOrNull() ?: 1.0, fullZones.getOrNull(index))
-                }.joinToString("\n")}
-            </tbody>
-        </table>
-    </div>
+    $sliceContainers
 
-    ${if (result.quantumEntries.isNotEmpty()) """
-    <div id="quantum-period" class="leaderboard-container" style="display:none;">
-        <table class="leaderboard-table" data-sortable="true">
-            <thead>
-                ${generateTableHeader()}
-            </thead>
-            <tbody>
-                ${result.quantumEntries.mapIndexed { index, entry ->
-                    generateLeaderboardRow(entry, index, result.quantumEntries.map { it.engagementScore }.maxOrNull() ?: 1.0, quantumZones.getOrNull(index))
-                }.joinToString("\n")}
-            </tbody>
-        </table>
-    </div>
-    """ else ""}
-
-    <div class="recommendations-section" id="recommendations">
-        <h3 style="font-size: 18px; margin-bottom: 15px; color: #4fc3f7;">Рекомендации</h3>
-        ${generateRecommendations(result)}
+    <div class="recommendations-section" id="recommendations" data-interval-html="recommendations">
+        ${generateRecommendationsSection(defaultSlice.entries)}
     </div>
 
     <script>
-        const fullPeriodData = {
-            subtitle: "${displayFormatter.format(result.periodStart)} — ${displayFormatter.format(result.periodEnd)}",
-            mrCount: ${result.totalMrCount},
-            authorCount: ${result.totalAuthorCount},
-            reviewerCount: ${result.entries.size},
-            summary: `${generateSummarySection(result, topEntry, avgTimeDisplay, selfResolveDisplay)}`,
-            recommendations: `${generateRecommendations(result)}`
+        const intervalData = {
+            $intervalDataJs
         };
 
-        const quantumPeriodData = ${if (result.quantumEntries.isNotEmpty()) """{
-            subtitle: "${result.quantumStart?.let { displayFormatter.format(it) }} — ${result.quantumEnd?.let { displayFormatter.format(it) }}",
-            mrCount: ${result.quantumMrCount},
-            authorCount: ${result.quantumAuthorCount},
-            reviewerCount: ${result.quantumEntries.size},
-            summary: `${generateSummarySectionQuantum(result, quantumTopEntry, quantumAvgTimeDisplay, quantumSelfResolveDisplay)}`,
-            recommendations: `${generateRecommendationsQuantum(result)}`
-        }""" else "null"};
-
-        function showTab(tab) {
-            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-            event.target.classList.add('active');
-
-            document.getElementById('full-period').style.display = tab === 'full' ? 'block' : 'none';
-            document.getElementById('quantum-period').style.display = tab === 'quantum' ? 'block' : 'none';
-
-            // Update header and summary based on selected tab
-            const data = tab === 'full' ? fullPeriodData : quantumPeriodData;
-            if (data) {
-                document.getElementById('subtitle').textContent = data.subtitle;
-                document.getElementById('mr-count').textContent = data.mrCount;
-                document.getElementById('author-count').textContent = data.authorCount;
-                document.getElementById('reviewer-count').textContent = data.reviewerCount;
-                document.getElementById('summary-section').innerHTML = data.summary;
-                document.getElementById('recommendations').innerHTML = '<h3 style="font-size: 18px; margin-bottom: 15px; color: #4fc3f7;">Рекомендации</h3>' + data.recommendations;
-            }
-        }
-
+        ${ReportScripts.INTERVAL_TABS_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
         ${ReportScripts.SORTABLE_TABLE_JS}
         ${ReportScripts.SEARCH_FILTER_JS}
@@ -472,7 +414,7 @@ class GenerateReviewLeaderboardHtml {
     }
 
     /**
-     * Sortable header row shared by the "full period" and "quantum" tables: both use the
+     * Sortable header row shared by all interval-slice tables: they all use the
      * same columns, so this is generated once and reused instead of being duplicated.
      * `data-sort-key` is informational only (not read by the JS) - kept for readability
      * and to make the intent of each column explicit next to the matching `data-sort-value`
@@ -499,47 +441,29 @@ class GenerateReviewLeaderboardHtml {
         """
     }
 
-    private fun generateSummarySection(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String, selfResolveDisplay: String): String {
+    /**
+     * Summary cards for one interval slice: averages are computed over the slice's own
+     * entries, the two duration cards are pooled medians over the raw dated values of
+     * the slice's reviewers (not medians of per-reviewer medians).
+     */
+    private fun generateSummarySection(entries: List<ReviewLeaderboardEntry>): String {
+        val topEntry = entries.firstOrNull()
+        val avgEngagement = entries.takeIf { it.isNotEmpty() }?.map { it.engagementScore }?.average() ?: 0.0
+        val avgCoverage = entries.takeIf { it.isNotEmpty() }?.map { it.mrCoverage }?.average() ?: 0.0
+        val avgDiversity = entries.takeIf { it.isNotEmpty() }?.map { it.authorDiversity }?.average() ?: 0.0
+        // Pooled medians over raw per-MR values (see ReviewerMetrics.medianDuration).
+        val medianFirstComment = ReviewerMetrics.medianDuration(
+            entries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
+        val medianSelfResolve = ReviewerMetrics.medianDuration(
+            entries.flatMap { it.stats.datedSelfResolveDelays.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
+
         return """
         <div class="summary-grid">
             <div class="summary-card highlight">
                 <div class="summary-value">${topEntry?.engagementScore?.toInt() ?: 0}</div>
                 <div class="summary-label">Лидер по вовлечённости</div>
-            </div>
-            <div class="summary-card">
-                <div class="summary-value">${String.format(Locale.US, "%.1f", result.teamStats.avgEngagementScore)}</div>
-                <div class="summary-label">Средний Engagement Score</div>
-            </div>
-            <div class="summary-card">
-                <div class="summary-value">${String.format(Locale.US, "%.1f%%", result.teamStats.avgMrCoverage)}</div>
-                <div class="summary-label">Средний MR Coverage</div>
-            </div>
-            <div class="summary-card">
-                <div class="summary-value">${String.format(Locale.US, "%.1f%%", result.teamStats.avgAuthorDiversity)}</div>
-                <div class="summary-label">Средняя Author Diversity</div>
-            </div>
-            <div class="summary-card">
-                <div class="summary-value">$avgTimeDisplay</div>
-                <div class="summary-label">Медиана времени до 1-го коммента</div>
-            </div>
-            <div class="summary-card">
-                <div class="summary-value">$selfResolveDisplay</div>
-                <div class="summary-label">Медиана резолва своих тредов</div>
-            </div>
-        </div>
-    """
-    }
-
-    private fun generateSummarySectionQuantum(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String, selfResolveDisplay: String): String {
-        val avgEngagement = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.engagementScore }?.average() ?: 0.0
-        val avgCoverage = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.mrCoverage }?.average() ?: 0.0
-        val avgDiversity = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.authorDiversity }?.average() ?: 0.0
-
-        return """
-        <div class="summary-grid">
-            <div class="summary-card highlight">
-                <div class="summary-value">${topEntry?.engagementScore?.toInt() ?: 0}</div>
-                <div class="summary-label">Лидер за период</div>
             </div>
             <div class="summary-card">
                 <div class="summary-value">${String.format(Locale.US, "%.1f", avgEngagement)}</div>
@@ -554,11 +478,11 @@ class GenerateReviewLeaderboardHtml {
                 <div class="summary-label">Средняя Author Diversity</div>
             </div>
             <div class="summary-card">
-                <div class="summary-value">$avgTimeDisplay</div>
+                <div class="summary-value">$medianFirstComment</div>
                 <div class="summary-label">Медиана времени до 1-го коммента</div>
             </div>
             <div class="summary-card">
-                <div class="summary-value">$selfResolveDisplay</div>
+                <div class="summary-value">$medianSelfResolve</div>
                 <div class="summary-label">Медиана резолва своих тредов</div>
             </div>
         </div>
@@ -667,11 +591,19 @@ class GenerateReviewLeaderboardHtml {
     """.trimIndent()
     }
 
-    private fun generateRecommendations(result: ReviewLeaderboardResult): String {
+    /** Section wrapper: heading + the recommendations themselves, swapped wholesale on tab switch. */
+    private fun generateRecommendationsSection(entries: List<ReviewLeaderboardEntry>): String {
+        return """
+            <h3 style="font-size: 18px; margin-bottom: 15px; color: #4fc3f7;">Рекомендации</h3>
+            ${generateRecommendations(entries)}
+        """.trimIndent()
+    }
+
+    private fun generateRecommendations(entries: List<ReviewLeaderboardEntry>): String {
         val recommendations = mutableListOf<String>()
 
         // Ревьюверы с высоким охватом (хвалить)
-        val highCoverageReviewers = result.entries.filter { it.mrCoverage >= 50.0 && it.stats.approves > 0 }
+        val highCoverageReviewers = entries.filter { it.mrCoverage >= 50.0 && it.stats.approves > 0 }
         if (highCoverageReviewers.isNotEmpty()) {
             recommendations.add("""
                 <div class="recommendation-card positive">
@@ -685,7 +617,7 @@ class GenerateReviewLeaderboardHtml {
         }
 
         // Ревьюверы с высокой диверсификацией (хвалить)
-        val highDiversityReviewers = result.entries.filter { it.authorDiversity >= 70.0 && it.stats.approves > 0 }
+        val highDiversityReviewers = entries.filter { it.authorDiversity >= 70.0 && it.stats.approves > 0 }
         if (highDiversityReviewers.isNotEmpty()) {
             recommendations.add("""
                 <div class="recommendation-card positive">
@@ -699,7 +631,7 @@ class GenerateReviewLeaderboardHtml {
         }
 
         // Ревьюверы с высоким качеством (потенциальные менторы)
-        val highQualityReviewers = result.entries.filter { it.reviewQuality >= 3.0 && it.stats.approves > 0 }
+        val highQualityReviewers = entries.filter { it.reviewQuality >= 3.0 && it.stats.approves > 0 }
         if (highQualityReviewers.isNotEmpty()) {
             recommendations.add("""
                 <div class="recommendation-card positive">
@@ -713,7 +645,7 @@ class GenerateReviewLeaderboardHtml {
         }
 
         // Медленные ревьюверы
-        val slowReviewers = result.entries.filter {
+        val slowReviewers = entries.filter {
             it.medianTimeToFirstComment != null && it.medianTimeToFirstComment.toHours() > 24 && it.stats.approves > 0
         }
         if (slowReviewers.isNotEmpty()) {
@@ -729,7 +661,7 @@ class GenerateReviewLeaderboardHtml {
         }
 
         // Ревьюверы с низкой диверсификацией (можно улучшить)
-        val lowDiversityReviewers = result.entries
+        val lowDiversityReviewers = entries
             .filter { it.authorDiversity < 40.0 && it.mrCoverage >= 20.0 && it.stats.approves > 0 }
             .sortedBy { it.authorDiversity }
         if (lowDiversityReviewers.isNotEmpty()) {
@@ -759,20 +691,4 @@ class GenerateReviewLeaderboardHtml {
         return recommendations.joinToString("\n")
     }
 
-    private fun generateRecommendationsQuantum(result: ReviewLeaderboardResult): String {
-        // Simplified recommendations for quantum period
-        val topReviewers = result.quantumEntries.take(3)
-        if (topReviewers.isEmpty()) {
-            return """<div class="recommendation-card"><div class="recommendation-detail">Нет данных за текущий период</div></div>"""
-        }
-
-        return """
-            <div class="recommendation-card positive">
-                <div class="recommendation-title">🏆 Лидеры текущего периода</div>
-                <div class="recommendation-detail">
-                    ${topReviewers.mapIndexed { i, e -> "${i + 1}. ${e.user.name} (${String.format("%.0f", e.engagementScore)} очков)" }.joinToString("<br>")}
-                </div>
-            </div>
-        """
-    }
 }

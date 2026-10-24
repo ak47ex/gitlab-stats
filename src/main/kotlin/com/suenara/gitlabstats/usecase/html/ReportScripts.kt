@@ -188,6 +188,45 @@ object ReportScripts {
     """
 
     /**
+     * Interval tab switching for reports with in-page interval slices.
+     *
+     * Contract:
+     * - each tab element carries `data-interval-tab="<id>"` and calls `showInterval('<id>')`
+     *   on click; the clicked id gets `.active`;
+     * - each slice container carries `data-interval="<id>"`; only the active one is shown;
+     * - a page-level `intervalData` object maps id -> `{ text: {...}, html: {...} }`;
+     *   every element with `data-interval-text="<key>"` gets `textContent` from
+     *   `text[key]`, every element with `data-interval-html="<key>"` gets `innerHTML`
+     *   from `html[key]` (page-generated markup, same trust level as the static HTML).
+     *
+     * The `intervalData` object and the marked-up elements are per-generator; this
+     * snippet is inlined into each generator's own `<script>` block.
+     */
+    const val INTERVAL_TABS_JS = """
+        // Interval tab switching
+        function showInterval(id) {
+            document.querySelectorAll('[data-interval-tab]').forEach(t => {
+                t.classList.toggle('active', t.dataset.intervalTab === id);
+            });
+            document.querySelectorAll('[data-interval]').forEach(c => {
+                c.style.display = (c.dataset.interval === id) ? '' : 'none';
+            });
+            const data = (typeof intervalData !== 'undefined') ? intervalData[id] : null;
+            if (!data) return;
+            Object.entries(data.text || {}).forEach(([key, value]) => {
+                document.querySelectorAll('[data-interval-text="' + key + '"]').forEach(el => {
+                    el.textContent = value;
+                });
+            });
+            Object.entries(data.html || {}).forEach(([key, value]) => {
+                document.querySelectorAll('[data-interval-html="' + key + '"]').forEach(el => {
+                    el.innerHTML = value;
+                });
+            });
+        }
+    """
+
+    /**
      * Toggle wiring for the cross-report navigation dropdown injected by
      * [com.suenara.gitlabstats.usecase.InjectReportNavigation] (`.report-nav`, see
      * [ReportStyles.REPORT_NAV_CSS]). Opens/closes on click, closes on outside click and

@@ -4,10 +4,10 @@ import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
 import com.suenara.gitlabstats.model.ReportCategory
+import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
-import java.time.LocalDate
 
 /**
  * Action to generate a motivational leaderboard for code reviewers.
@@ -18,18 +18,21 @@ import java.time.LocalDate
  *   "action": "generate_review_leaderboard",
  *   "project": "project-name" or 123,
  *   "project_name": "Android App",  // optional display name for navigation
- *   "from_date": "2024-03-01",     // optional, ISO format
- *   "to_date": "2024-03-31",       // optional, ISO format
- *   "period": "week",              // optional, day|week|two-weeks|month (default: week)
+ *   "from_date": "2024-03-01",     // optional, master window start (retro reports); omit for all time
+ *   "to_date": "2024-03-31",       // optional, master window end
  *   "output": "leaderboard",       // output filename (without .html)
  *   "exclude_users": ["bot-username", "service-account"],  // optional, list of usernames to exclude
  *   "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],  // optional, best to worst
  *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
  *
+ * The page always contains interval tabs (week / month / quarter / half-year / report
+ * half-year / all time) computed from the collected data; the former "period" parameter
+ * is gone (the "week"/"month" tabs reproduce the former WEEK/MONTH quanta).
+ *
  * Output:
  * - HTML report in reports/$output.html
- * - CSV summary in summary/$date $output.csv
+ * - CSV summary in summary/$date $output.csv (default "month" interval)
  */
 class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory) : ReportGeneratingAction {
     override val name: String = "generate_review_leaderboard"
@@ -50,7 +53,6 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
 
         val fromDate = declaration["from_date"]?.jsonPrimitive?.content
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
-        val period = declaration["period"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "review-leaderboard"
         val projectName = declaration["project_name"]?.jsonPrimitive?.content
 
@@ -85,21 +87,20 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
 
         // Collect leaderboard stats
         val getReviewLeaderboard = useCaseFactory.getReviewLeaderboard
-        val result = getReviewLeaderboard(projectId, fromDate, toDate, period, excludeUsers, includeUsers)
+        val result = getReviewLeaderboard(projectId, fromDate, toDate, excludeUsers, includeUsers)
 
         // Generate HTML
         val title = actionName ?: "Code Review Leaderboard"
         useCaseFactory.generateReviewLeaderboardHtml(output, result, title, zoneNames, zoneMultipliers)
 
-        // Generate CSV summary
-        useCaseFactory.writeLeaderboardToFile(output, result, zoneNames, zoneMultipliers)
+        // Generate CSV summary from the default interval slice ("month" tab of the page)
+        val defaultSlice = result.slices.firstOrNull { it.window.interval == ReportInterval.MONTH }
+            ?: result.slices.first()
+        useCaseFactory.writeLeaderboardToFile(output, defaultSlice.entries, zoneNames, zoneMultipliers)
 
-        // Register report in registry
-        val dateRange = if (fromDate != null && toDate != null) {
-            DateRange(LocalDate.parse(fromDate), LocalDate.parse(toDate))
-        } else {
-            DateRange(result.periodStart, result.periodEnd)
-        }
+        // Registry dateRange = the default interval window (what the page opens with);
+        // the full data range of the page stays visible inside the report header.
+        val dateRange = DateRange(defaultSlice.window.start, defaultSlice.window.end)
 
         val projectDisplayName = projectName ?: "Project $projectId"
 
