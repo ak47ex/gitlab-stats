@@ -8,6 +8,17 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
+ * Raw dated values backing the duration metrics of one reviewer within one project.
+ * AggregateCrossTeamStats pools these across projects before taking the median, so a
+ * user active in several projects is measured over the concatenated raw values instead
+ * of an average of per-project aggregates.
+ */
+data class ReviewerRawMetrics(
+    val datedFirstComments: List<DatedDuration>,
+    val datedSelfResolveDelays: List<DatedDuration>
+)
+
+/**
  * Common reviewer-metric formulas for GetReviewLeaderboard and AggregateCrossTeamStats.
  * Kept in one place so the two pipelines cannot drift apart on semantics
  * (see the firstCommentTimes drift that existed before this refactor).

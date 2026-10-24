@@ -286,6 +286,8 @@ class GenerateCrossTeamHtml {
                         <th style="text-align:center;">Комменты</th>
                         <th style="text-align:center;">Coverage</th>
                         <th style="text-align:center;">Diversity</th>
+                        <th style="text-align:center;" title="Медиана от открытия MR до первого комментария ревьюера (тред, одиночный коммент или ответ в чужом треде; аппрувы не считаются)">До 1-го коммента</th>
+                        <th style="text-align:center;" title="Медиана от последнего чужого комментария в треде до резолва. Только треды, зарезолвленные самим автором">Резолв своих тредов</th>
                         <th style="text-align:center;">Streak</th>
                         <th>Бейджи</th>
                     </tr>
@@ -347,6 +349,8 @@ class GenerateCrossTeamHtml {
             <td class="metric-cell"><div class="metric-value">${entry.comments}</div></td>
             <td class="metric-cell"><div class="metric-value">${String.format(Locale.US, "%.0f%%", entry.mrCoverage)}</div></td>
             <td class="metric-cell"><div class="metric-value">${String.format(Locale.US, "%.0f%%", entry.authorDiversity)}</div></td>
+            <td class="metric-cell"><div class="metric-value">${entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"}</div></td>
+            <td class="metric-cell"><div class="metric-value">${entry.medianSelfResolveTime?.let { formatDuration(it) } ?: "н/д"}</div></td>
             <td class="metric-cell"><div class="metric-value">${entry.streak}🔥</div></td>
             <td>${entry.badges.take(3).joinToString(" ") { it.displayIcon }}</td>
         </tr>
@@ -377,8 +381,8 @@ class GenerateCrossTeamHtml {
                 <span class="team-stat-value">${team.totalThreads}</span>
             </div>
             <div class="team-stat">
-                <span class="team-stat-label">Avg Response</span>
-                <span class="team-stat-value">${team.avgResponseTime?.let { formatDuration(it) } ?: "н/д"}</span>
+                <span class="team-stat-label">Median Response</span>
+                <span class="team-stat-value">${team.medianResponseTime?.let { formatDuration(it) } ?: "н/д"}</span>
             </div>
             <div class="team-stat">
                 <span class="team-stat-label">Quality Score</span>

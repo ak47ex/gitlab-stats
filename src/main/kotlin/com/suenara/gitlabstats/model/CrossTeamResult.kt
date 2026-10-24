@@ -14,7 +14,7 @@ data class TeamComparisonStats(
     val totalApproves: Int,
     val totalThreads: Int,
     val totalComments: Int,
-    val avgResponseTime: Duration?,
+    val medianResponseTime: Duration?,
     val qualityScore: Double,
     val topPerformer: User?,
     val topPerformerScore: Double,
@@ -56,7 +56,8 @@ data class CrossTeamLeaderboardEntry(
     val mrCoverage: Double,
     val authorDiversity: Double,
     val reviewQuality: Double,
-    val avgTimeToFirstComment: Duration?,
+    val medianTimeToFirstComment: Duration?,
+    val medianSelfResolveTime: Duration?,
     val streak: Int,
     val badges: List<BadgeWithLevel>
 )

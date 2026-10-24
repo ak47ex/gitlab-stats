@@ -142,7 +142,8 @@ class AggregateCrossTeamStats(
                             val builder = reviewerStats.getOrPut(note.author.id) {
                                 ReviewerStatsBuilder(note.author.id)
                             }
-                            val noteDate = parseDate(note.createdAt)
+                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDate = noteDateTime?.toLocalDate()
                             if (noteDate != null) {
                                 builder.comments++
                                 builder.mrIdsWithActivity.add(result.mrIid)
@@ -150,6 +151,7 @@ class AggregateCrossTeamStats(
                                 if (note.body.length >= 150) builder.detailedComments++
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                offerFirstCommentCandidate(builder, result, noteDateTime)
                             }
                         }
                     }
@@ -161,19 +163,19 @@ class AggregateCrossTeamStats(
                             ReviewerStatsBuilder(threadAuthorId)
                         }
 
+                        // Dated by the resolve (not the thread creation), filtered to the
+                        // reporting period; see ReviewerMetrics.selfResolveDelay.
+                        ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
+                            if (isInDateRange(fact.date, periodStart, periodEnd)) {
+                                builder.datedSelfResolveDelays.add(fact)
+                            }
+                        }
+
                         val threadDate = parseDate(firstNote.createdAt)
                         if (threadDate != null) {
                             builder.threads++
                             builder.mrIdsWithActivity.add(result.mrIid)
                             builder.authorIdsReviewed.add(result.authorId)
-
-                            val timeToComment = Duration.between(
-                                result.mrCreatedAt,
-                                parseDateTime(firstNote.createdAt)
-                            )
-                            if (!timeToComment.isNegative) {
-                                builder.firstCommentTimes.add(timeToComment)
-                            }
                         }
                     }
 
@@ -183,13 +185,17 @@ class AggregateCrossTeamStats(
                             val noteBuilder = reviewerStats.getOrPut(note.author.id) {
                                 ReviewerStatsBuilder(note.author.id)
                             }
-                            val noteDate = parseDate(note.createdAt)
+                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDate = noteDateTime?.toLocalDate()
                             if (noteDate != null) {
                                 noteBuilder.comments++
                                 noteBuilder.mrIdsWithActivity.add(result.mrIid)
                                 noteBuilder.authorIdsReviewed.add(result.authorId)
                                 noteBuilder.dailyActivity[noteDate] =
                                     noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                // Offered to EVERY note author (replies in foreign threads
+                                // included) - same insertion point as in GetReviewLeaderboard.
+                                offerFirstCommentCandidate(noteBuilder, result, noteDateTime)
                             }
                         }
                     }
@@ -227,6 +233,14 @@ class AggregateCrossTeamStats(
             projectId = projectId,
             projectName = projectName,
             entries = entries,
+            // Raw dated values per reviewer: pooled across projects before aggregation,
+            // so cross-project medians are computed over concatenated raw data.
+            rawMetrics = reviewerStats.mapValues { (_, builder) ->
+                ReviewerRawMetrics(
+                    datedFirstComments = builder.firstComments.toList(),
+                    datedSelfResolveDelays = builder.datedSelfResolveDelays.toList()
+                )
+            },
             totalMrCount = totalMrCount,
             totalAuthorCount = totalAuthorCount
         )
@@ -236,6 +250,7 @@ class AggregateCrossTeamStats(
         val projectId: Long,
         val projectName: String,
         val entries: List<CrossTeamLeaderboardEntry>,
+        val rawMetrics: Map<Long, ReviewerRawMetrics>,
         val totalMrCount: Int,
         val totalAuthorCount: Int
     )
@@ -289,9 +304,12 @@ class AggregateCrossTeamStats(
         val reviewQuality = if (builder.approves > 0) {
             builder.threads.toDouble() / builder.approves
         } else 0.0
-        val avgTimeToFirstComment = if (builder.firstCommentTimes.isNotEmpty()) {
-            Duration.ofMillis(builder.firstCommentTimes.map { it.toMillis() }.average().toLong())
-        } else null
+        val medianTimeToFirstComment = ReviewerMetrics.medianDuration(
+            builder.firstComments.toList().map { it.duration }
+        )
+        val medianSelfResolveTime = ReviewerMetrics.medianDuration(
+            builder.datedSelfResolveDelays.map { it.duration }
+        )
 
         val streak = StreakCalculator.calculateCurrentStreak(builder.dailyActivity, periodEnd)
 
@@ -326,7 +344,8 @@ class AggregateCrossTeamStats(
             mrCoverage = mrCoverage,
             authorDiversity = authorDiversity,
             reviewQuality = reviewQuality,
-            avgTimeToFirstComment = avgTimeToFirstComment,
+            medianTimeToFirstComment = medianTimeToFirstComment,
+            medianSelfResolveTime = medianSelfResolveTime,
             streak = streak,
             badges = badges.sortedByDescending { it.level.level }
         )
@@ -338,10 +357,14 @@ class AggregateCrossTeamStats(
     ): List<CrossTeamLeaderboardEntry> {
         // Merge entries by user (same user might appear in multiple projects)
         val userEntries = mutableMapOf<Long, MutableList<CrossTeamLeaderboardEntry>>()
+        val userRawMetrics = mutableMapOf<Long, MutableList<ReviewerRawMetrics>>()
 
         projectStats.values.forEach { stats ->
             stats.entries.forEach { entry ->
                 userEntries.getOrPut(entry.user.id) { mutableListOf() }.add(entry)
+            }
+            stats.rawMetrics.forEach { (userId, raw) ->
+                userRawMetrics.getOrPut(userId) { mutableListOf() }.add(raw)
             }
         }
 
@@ -364,14 +387,24 @@ class AggregateCrossTeamStats(
                         mrCoverage = (acc.mrCoverage + entry.mrCoverage) / 2,
                         authorDiversity = (acc.authorDiversity + entry.authorDiversity) / 2,
                         reviewQuality = (acc.reviewQuality + entry.reviewQuality) / 2,
-                        avgTimeToFirstComment = if (acc.avgTimeToFirstComment != null && entry.avgTimeToFirstComment != null) {
-                            Duration.ofMillis((acc.avgTimeToFirstComment.toMillis() + entry.avgTimeToFirstComment.toMillis()) / 2)
-                        } else acc.avgTimeToFirstComment ?: entry.avgTimeToFirstComment,
+                        medianTimeToFirstComment = acc.medianTimeToFirstComment,
+                        medianSelfResolveTime = acc.medianSelfResolveTime,
                         streak = maxOf(acc.streak, entry.streak),
                         badges = (acc.badges + entry.badges).distinctBy { it.badge.id }.sortedByDescending { it.level.level }
                     )
                 }
-                combined
+                // Duration metrics are recomputed from the CONCATENATED raw values of all
+                // projects, not averaged from per-project medians ("median of medians"
+                // would misrepresent users whose projects differ in MR volume).
+                val raw = userRawMetrics[userId].orEmpty()
+                combined.copy(
+                    medianTimeToFirstComment = ReviewerMetrics.medianDuration(
+                        raw.flatMap { it.datedFirstComments.map { d -> d.duration } }
+                    ),
+                    medianSelfResolveTime = ReviewerMetrics.medianDuration(
+                        raw.flatMap { it.datedSelfResolveDelays.map { d -> d.duration } }
+                    )
+                )
             }
             // Username breaks ties so equal scores stay in a stable order (td-010).
         }.sortedWith(compareByDescending<CrossTeamLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
@@ -383,10 +416,10 @@ class AggregateCrossTeamStats(
     private fun buildTeamComparison(projectStats: Map<Long, ProjectStatsResult>): List<TeamComparisonStats> {
         return projectStats.values.map { stats ->
             val topEntry = stats.entries.firstOrNull()
-            val avgResponseTime = stats.entries
-                .mapNotNull { it.avgTimeToFirstComment }
-                .takeIf { it.isNotEmpty() }
-                ?.let { Duration.ofMillis(it.map { d -> d.toMillis() }.average().toLong()) }
+            // Pooled median over the raw per-MR values of the team's reviewers.
+            val medianResponseTime = ReviewerMetrics.medianDuration(
+                stats.rawMetrics.values.flatMap { it.datedFirstComments.map { d -> d.duration } }
+            )
 
             val avgQuality = stats.entries
                 .filter { it.reviewQuality > 0 }
@@ -410,7 +443,7 @@ class AggregateCrossTeamStats(
                 totalApproves = stats.entries.sumOf { it.approves },
                 totalThreads = stats.entries.sumOf { it.threads },
                 totalComments = stats.entries.sumOf { it.comments },
-                avgResponseTime = avgResponseTime,
+                medianResponseTime = medianResponseTime,
                 qualityScore = avgQuality * 20, // Convert to 0-100 scale
                 topPerformer = topEntry?.user,
                 topPerformerScore = topEntry?.engagementScore ?: 0.0,
@@ -442,19 +475,19 @@ class AggregateCrossTeamStats(
             ))
         }
 
-        // Fastest (by avg response time)
+        // Fastest (by median time to first comment)
         leaderboard
-            .filter { it.avgTimeToFirstComment != null }
-            .minByOrNull { it.avgTimeToFirstComment!!.toMillis() }
+            .filter { it.medianTimeToFirstComment != null }
+            .minByOrNull { it.medianTimeToFirstComment!!.toMillis() }
             ?.let { entry ->
-                val avgTime = entry.avgTimeToFirstComment!!
+                val medianTime = entry.medianTimeToFirstComment!!
                 result.add(TopPerformerByCategory(
                     category = "Самый быстрый",
                     categoryIcon = "⚡",
                     user = entry.user,
                     teamName = projectNames[entry.projectId] ?: entry.teamName,
-                    value = avgTime.toMinutes().toDouble(),
-                    valueText = formatDuration(avgTime)
+                    value = medianTime.toMinutes().toDouble(),
+                    valueText = formatDuration(medianTime)
                 ))
             }
 
@@ -496,8 +529,29 @@ class AggregateCrossTeamStats(
         val mrIdsWithActivity: MutableSet<Long> = mutableSetOf()
         val authorIdsReviewed: MutableSet<Long> = mutableSetOf()
         val dailyActivity: MutableMap<LocalDate, Int> = mutableMapOf()
-        val firstCommentTimes: MutableList<Duration> = mutableListOf()
+        // Shared-formula counterparts of the leaderboard pipeline, see ReviewerMetrics.
+        val firstComments: ReviewerMetrics.FirstCommentsByMr = ReviewerMetrics.FirstCommentsByMr()
+        val datedSelfResolveDelays: MutableList<DatedDuration> = mutableListOf()
     }
+
+    /**
+     * Offers one note as a "time to first comment" candidate for its author; mirrors
+     * GetReviewLeaderboard.offerFirstCommentCandidate (same semantics, shared formula).
+     */
+    private fun offerFirstCommentCandidate(
+        builder: ReviewerStatsBuilder,
+        result: MrProcessingResult,
+        noteDateTime: LocalDateTime?
+    ) {
+        if (noteDateTime == null) return
+        val duration = Duration.between(result.mrCreatedAt, noteDateTime)
+        if (!duration.isNegative) {
+            builder.firstComments.offer(result.mrIid, noteDateTime.toLocalDate(), duration)
+        }
+    }
+
+    private fun isInDateRange(date: LocalDate, start: LocalDate, end: LocalDate): Boolean =
+        !date.isBefore(start) && !date.isAfter(end)
 
     private fun parseDate(dateTimeStr: String): LocalDate? =
         try { parseDateTime(dateTimeStr)?.toLocalDate() } catch (e: Exception) { null }
