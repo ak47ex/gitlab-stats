@@ -29,12 +29,13 @@ class WriteLeaderboardToFile {
 
         val content = buildString {
             // Header
-            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Медиана до 1-го коммента,Достижения,Зона")
+            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Медиана до 1-го коммента,Медиана резолва своих тредов,Достижения,Зона")
 
             // Data rows
             result.entries.forEachIndexed { index, entry ->
                 val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
                 val avgTime = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+                val selfResolveTime = entry.medianSelfResolveTime?.let { formatDuration(it) } ?: "н/д"
                 val quality = if (entry.reviewQuality > 0) String.format("%.2f", entry.reviewQuality) else "н/д"
 
                 appendLine(
@@ -51,6 +52,7 @@ class WriteLeaderboardToFile {
                     "${entry.streak}," +
                     "${entry.maxStreak}," +
                     "$avgTime," +
+                    "$selfResolveTime," +
                     "\"$badges\"," +
                     "\"${escapeCsv(zones.getOrElse(index) { "-" })}\""
                 )

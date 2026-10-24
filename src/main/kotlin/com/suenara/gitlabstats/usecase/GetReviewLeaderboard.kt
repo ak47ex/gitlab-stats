@@ -192,6 +192,16 @@ class GetReviewLeaderboard(
                             ReviewerStatsBuilder(threadAuthorId)
                         }
 
+                        // Self-resolve delay is dated by the RESOLVE, not by the thread
+                        // creation - a resolve can land much later than the thread; the
+                        // master-window filter therefore applies to the resolve date.
+                        // Recorded before the thread-date check below on purpose.
+                        ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
+                            if (isInDateRange(fact.date, periodStart, periodEnd)) {
+                                builder.datedSelfResolveDelays.add(fact)
+                            }
+                        }
+
                         val threadDateTime = parseDateTime(firstNote.createdAt)
                         val threadDate = threadDateTime?.toLocalDate()
                         if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
@@ -405,7 +415,8 @@ class GetReviewLeaderboard(
             datedMrActivity = builder.datedMrActivity.toList(),
             datedAuthorActivity = builder.datedAuthorActivity.toList(),
             datedLateNightActivity = builder.datedLateNightActivity.toList(),
-            datedMrActivitySpan = builder.datedMrActivitySpan.toList()
+            datedMrActivitySpan = builder.datedMrActivitySpan.toList(),
+            datedSelfResolveDelays = builder.datedSelfResolveDelays.toList()
         )
 
         return buildEntryFromStats(stats, totalMrCount, totalAuthorCount, periodEnd)
@@ -430,6 +441,9 @@ class GetReviewLeaderboard(
         } else 0.0
         val medianTimeToFirstComment = ReviewerMetrics.medianDuration(
             stats.datedFirstComments.map { it.duration }
+        )
+        val medianSelfResolveTime = ReviewerMetrics.medianDuration(
+            stats.datedSelfResolveDelays.map { it.duration }
         )
 
         val currentStreak = StreakCalculator.calculateCurrentStreak(stats.dailyActivity, periodEnd)
@@ -575,6 +589,7 @@ class GetReviewLeaderboard(
             authorDiversity = authorDiversity,
             reviewQuality = reviewQuality,
             medianTimeToFirstComment = medianTimeToFirstComment,
+            medianSelfResolveTime = medianSelfResolveTime,
             streak = currentStreak,
             maxStreak = maxStreak,
             badges = badges.sortedByDescending { it.level.level },
@@ -617,6 +632,8 @@ class GetReviewLeaderboard(
                     .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
                 val quantumFirstComments = entry.stats.datedFirstComments
                     .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val quantumSelfResolveDelays = entry.stats.datedSelfResolveDelays
+                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
 
                 // Create new stats for quantum period
                 val quantumStats = ReviewerStats(
@@ -638,7 +655,8 @@ class GetReviewLeaderboard(
                     datedMrActivity = entry.stats.datedMrActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
                     datedLateNightActivity = quantumLateNightActivity,
-                    datedMrActivitySpan = quantumMrActivitySpan
+                    datedMrActivitySpan = quantumMrActivitySpan,
+                    datedSelfResolveDelays = quantumSelfResolveDelays
                 )
 
                 buildEntryFromStats(quantumStats, quantumMrCount, quantumAuthorCount, quantumEnd)
@@ -732,6 +750,8 @@ class GetReviewLeaderboard(
         val dailyActivity: MutableMap<LocalDate, Int> = mutableMapOf()
         // Per-MR minimum "time to first comment", see ReviewerMetrics.FirstCommentsByMr.
         val firstComments: ReviewerMetrics.FirstCommentsByMr = ReviewerMetrics.FirstCommentsByMr()
+        // Raw self-resolve delays of own threads, see ReviewerMetrics.selfResolveDelay.
+        val datedSelfResolveDelays: MutableList<DatedDuration> = mutableListOf()
         // Dated tracking for quantum calculations
         val datedApproves: MutableList<DatedActivity> = mutableListOf()
         val datedThreads: MutableList<DatedActivity> = mutableListOf()

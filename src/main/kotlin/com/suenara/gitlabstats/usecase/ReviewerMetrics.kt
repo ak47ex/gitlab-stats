@@ -1,8 +1,11 @@
 package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.DatedDuration
+import com.suenara.gitlabstats.model.Discussion
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Common reviewer-metric formulas for GetReviewLeaderboard and AggregateCrossTeamStats.
@@ -55,5 +58,62 @@ object ReviewerMetrics {
             (sortedMillis[mid - 1] + sortedMillis[mid]) / 2
         }
         return Duration.ofMillis(medianMillis)
+    }
+
+    /**
+     * Self-resolve delay of a thread: from the last foreign (non-author, non-system)
+     * comment to the moment of resolving. Only threads resolved by their own author
+     * are counted.
+     *
+     * Which note to read the resolved attributes from: resolved/resolved_by/resolved_at
+     * in GitLab are PER-NOTE attributes, not thread attributes. Resolving a thread in
+     * the GitLab UI ("Resolve thread") marks all resolvable notes of the thread at once,
+     * so the resolve state is representative when read from the FIRST resolvable note:
+     *     val resolveNote = notes.firstOrNull { it.resolvable } ?: notes.first()
+     * There can be several resolvable notes (in diff threads GitLab marks both the
+     * thread start and some replies as resolvable - see the discussions API docs), but
+     * that does not matter for reading the resolve state - it is set on all of them
+     * simultaneously; the fallback to the first note covers threads where GitLab did
+     * not set resolvable at all.
+     *
+     * Counted when: resolved == true on resolveNote; resolveNote.resolvedBy?.id equals
+     * the id of the FIRST note's author (the thread author); resolvedAt parses; the
+     * thread has at least one foreign non-system comment (its max createdAt is used);
+     * resolvedAt - lastForeignCommentAt is not negative.
+     * Returns null in every other case (including unresolved and resolved-by-others
+     * threads - they are excluded without a negative signal, that is the metric's spec).
+     * date = resolve date (for interval filtering).
+     */
+    fun selfResolveDelay(discussion: Discussion): DatedDuration? {
+        val notes = discussion.notes
+        val firstNote = notes.firstOrNull() ?: return null
+
+        val resolveNote = notes.firstOrNull { it.resolvable } ?: firstNote
+        if (!resolveNote.resolved) return null
+
+        val threadAuthorId = firstNote.author.id
+        if (resolveNote.resolvedBy?.id != threadAuthorId) return null
+
+        // Same parsing rule as the pipelines: ISO offset date-time, offset dropped
+        // (UTC wall-clock caveat applies to these hours too).
+        val resolvedAt = parseTimestamp(resolveNote.resolvedAt) ?: return null
+        val lastForeignCommentAt = notes
+            .filter { !it.system && it.author.id != threadAuthorId }
+            .mapNotNull { parseTimestamp(it.createdAt) }
+            .maxOrNull() ?: return null
+
+        val duration = Duration.between(lastForeignCommentAt, resolvedAt)
+        if (duration.isNegative) return null
+
+        return DatedDuration(resolvedAt.toLocalDate(), duration)
+    }
+
+    private fun parseTimestamp(value: String?): LocalDateTime? {
+        if (value == null) return null
+        return try {
+            LocalDateTime.parse(value, DateTimeFormatter.ISO_DATE_TIME)
+        } catch (e: Exception) {
+            null
+        }
     }
 }

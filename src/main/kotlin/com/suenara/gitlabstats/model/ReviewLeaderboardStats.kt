@@ -38,6 +38,9 @@ data class ReviewerStats(
     val datedAuthorActivity: List<DatedAuthorActivity>, // Author reviews with dates
     val datedLateNightActivity: List<DatedActivity> = emptyList(), // Late-night hits with dates, for quantum recalculation
     val datedMrActivitySpan: List<DatedMrActivitySpan> = emptyList(), // Per-MR first/last activity timestamp, for quantum recalculation
+    // Self-resolve delay per thread resolved by its own author, dated by resolve date
+    // (a resolve can happen much later than the thread was created). See ReviewerMetrics.selfResolveDelay.
+    val datedSelfResolveDelays: List<DatedDuration> = emptyList(),
 )
 
 /**
@@ -94,6 +97,7 @@ data class ReviewLeaderboardEntry(
     val authorDiversity: Double,            // % of unique authors reviewed
     val reviewQuality: Double,              // threads per approve
     val medianTimeToFirstComment: Duration?,  // Median time to first comment per MR
+    val medianSelfResolveTime: Duration?,     // Median self-resolve delay of own threads
     val streak: Int,                        // Current streak (weekends don't break)
     val maxStreak: Int,                     // Maximum streak in period
     val badges: List<BadgeWithLevel>,

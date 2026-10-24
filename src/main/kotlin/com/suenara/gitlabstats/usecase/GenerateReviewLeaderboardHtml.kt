@@ -56,6 +56,13 @@ class GenerateReviewLeaderboardHtml {
         val quantumAvgTimeDisplay = ReviewerMetrics.medianDuration(
             result.quantumEntries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
         )?.let { formatDuration(it) } ?: "н/д"
+        // Pooled median of the self-resolve delays (see ReviewerMetrics.selfResolveDelay).
+        val selfResolveDisplay = ReviewerMetrics.medianDuration(
+            result.entries.flatMap { it.stats.datedSelfResolveDelays.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
+        val quantumSelfResolveDisplay = ReviewerMetrics.medianDuration(
+            result.quantumEntries.flatMap { it.stats.datedSelfResolveDelays.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
 
         // Zones are cut relative to the median engagement score, computed separately for
         // the full period and the quantum period (each table ranks its own entries).
@@ -361,7 +368,7 @@ class GenerateReviewLeaderboardHtml {
     </div>
 
     <div class="summary-section" id="summary-section">
-        ${generateSummarySection(result, topEntry, avgTimeDisplay)}
+        ${generateSummarySection(result, topEntry, avgTimeDisplay, selfResolveDisplay)}
     </div>
 
     <div class="search-container">
@@ -421,7 +428,7 @@ class GenerateReviewLeaderboardHtml {
             mrCount: ${result.totalMrCount},
             authorCount: ${result.totalAuthorCount},
             reviewerCount: ${result.entries.size},
-            summary: `${generateSummarySection(result, topEntry, avgTimeDisplay)}`,
+            summary: `${generateSummarySection(result, topEntry, avgTimeDisplay, selfResolveDisplay)}`,
             recommendations: `${generateRecommendations(result)}`
         };
 
@@ -430,7 +437,7 @@ class GenerateReviewLeaderboardHtml {
             mrCount: ${result.quantumMrCount},
             authorCount: ${result.quantumAuthorCount},
             reviewerCount: ${result.quantumEntries.size},
-            summary: `${generateSummarySectionQuantum(result, quantumTopEntry, quantumAvgTimeDisplay)}`,
+            summary: `${generateSummarySectionQuantum(result, quantumTopEntry, quantumAvgTimeDisplay, quantumSelfResolveDisplay)}`,
             recommendations: `${generateRecommendationsQuantum(result)}`
         }""" else "null"};
 
@@ -485,13 +492,14 @@ class GenerateReviewLeaderboardHtml {
                     <th class="sortable" data-sort-key="quality" style="text-align:center;">Качество</th>
                     <th class="sortable" data-sort-key="streak" style="text-align:center;">Streak</th>
                     <th class="sortable" data-sort-key="time" style="text-align:center;"><span data-tooltip="Медиана от открытия MR до первого комментария ревьюера (тред, одиночный коммент или ответ в чужом треде; аппрувы не считаются)">До 1-го коммента</span></th>
+                    <th class="sortable" data-sort-key="self-resolve" style="text-align:center;"><span data-tooltip="Медиана от последнего чужого комментария в треде до резолва. Только треды, зарезолвленные самим автором">Резолв своих тредов</span></th>
                     <th>Достижения</th>
                     <th class="sortable" data-sort-key="zone" style="text-align:center;">Зона</th>
                 </tr>
         """
     }
 
-    private fun generateSummarySection(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String): String {
+    private fun generateSummarySection(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String, selfResolveDisplay: String): String {
         return """
         <div class="summary-grid">
             <div class="summary-card highlight">
@@ -514,11 +522,15 @@ class GenerateReviewLeaderboardHtml {
                 <div class="summary-value">$avgTimeDisplay</div>
                 <div class="summary-label">Медиана времени до 1-го коммента</div>
             </div>
+            <div class="summary-card">
+                <div class="summary-value">$selfResolveDisplay</div>
+                <div class="summary-label">Медиана резолва своих тредов</div>
+            </div>
         </div>
     """
     }
 
-    private fun generateSummarySectionQuantum(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String): String {
+    private fun generateSummarySectionQuantum(result: ReviewLeaderboardResult, topEntry: ReviewLeaderboardEntry?, avgTimeDisplay: String, selfResolveDisplay: String): String {
         val avgEngagement = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.engagementScore }?.average() ?: 0.0
         val avgCoverage = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.mrCoverage }?.average() ?: 0.0
         val avgDiversity = result.quantumEntries.takeIf { it.isNotEmpty() }?.map { it.authorDiversity }?.average() ?: 0.0
@@ -544,6 +556,10 @@ class GenerateReviewLeaderboardHtml {
             <div class="summary-card">
                 <div class="summary-value">$avgTimeDisplay</div>
                 <div class="summary-label">Медиана времени до 1-го коммента</div>
+            </div>
+            <div class="summary-card">
+                <div class="summary-value">$selfResolveDisplay</div>
+                <div class="summary-label">Медиана резолва своих тредов</div>
             </div>
         </div>
     """
@@ -581,6 +597,8 @@ class GenerateReviewLeaderboardHtml {
 
         val timeDisplay = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
         val timeSortValue = entry.medianTimeToFirstComment?.toMillis() ?: Long.MAX_VALUE
+        val selfResolveDisplay = entry.medianSelfResolveTime?.let { formatDuration(it) } ?: "н/д"
+        val selfResolveSortValue = entry.medianSelfResolveTime?.toMillis() ?: Long.MAX_VALUE
         val qualityDisplay = if (entry.reviewQuality > 0) String.format(Locale.US, "%.1f", entry.reviewQuality) else "н/д"
         // reviewQuality is 0.0 exactly when there are no approves, which the cell renders as
         // "н/д". Sorting that as 0.0 would file it among real low values like 0.2, so it gets
@@ -627,6 +645,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="streak-value $streakClass" data-tooltip="Текущая серия: ${entry.streak} дней\nМаксимальная: ${entry.maxStreak} дней">${entry.streak}🔥</div>
             </td>
             <td class="time-cell" data-sort-value="$timeSortValue">$timeDisplay</td>
+            <td class="time-cell" data-sort-value="$selfResolveSortValue">$selfResolveDisplay</td>
             <td>
                 <div class="badges-cell">
                     ${entry.badges.map { badge ->
