@@ -4,8 +4,8 @@ import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
 import com.suenara.gitlabstats.model.ReportCategory
-import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.storage.ReportRegistry
+import com.suenara.gitlabstats.usecase.ReportIntervals
 import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
 
@@ -93,9 +93,12 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
         val title = actionName ?: "Code Review Leaderboard"
         useCaseFactory.generateReviewLeaderboardHtml(output, result, title, zoneNames, zoneMultipliers)
 
-        // Generate CSV summary from the default interval slice ("month" tab of the page)
-        val defaultSlice = result.slices.firstOrNull { it.window.interval == ReportInterval.MONTH }
-            ?: result.slices.first()
+        // Generate CSV summary from the default interval slice ("month" tab of the
+        // page; a retro report's single CUSTOM slice is then the default, so the CSV
+        // covers the whole requested range).
+        val defaultSlice = result.slices.first {
+            it.window === ReportIntervals.defaultWindow(result.slices.map { it.window })
+        }
         useCaseFactory.writeLeaderboardToFile(output, defaultSlice.entries, zoneNames, zoneMultipliers)
 
         // Registry dateRange = the default interval window (what the page opens with);

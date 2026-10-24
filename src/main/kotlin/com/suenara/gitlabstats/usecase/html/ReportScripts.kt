@@ -78,7 +78,7 @@ object ReportScripts {
      * Call `initSortableTables()` once per page (after the tables are rendered); it
      * re-scans the DOM for `[data-sortable="true"]` tables and wires up every one
      * it finds, which also makes it safe to call again after replacing table content
-     * (e.g. a "full period" / "quantum" tab switch that swaps `<tbody>` markup).
+     * (e.g. an interval tab switch that swaps `<tbody>` markup).
      */
     const val SORTABLE_TABLE_JS = """
         // Generic table sorting

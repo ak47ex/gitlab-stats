@@ -122,8 +122,11 @@ class GetReviewLeaderboard(
         // Aggregate by reviewer with date tracking
         val reviewerStats = mutableMapOf<Long, ReviewerStatsBuilder>()
 
+        // Results come from these very MRs, so the check is purely defensive - but it
+        // must not be a find-per-result (O(n^2)); a set gives O(1) and no unused local.
+        val mergeRequestIids = mergeRequests.mapTo(mutableSetOf()) { it.iid }
         results.forEach { result ->
-            val mr = mergeRequests.find { it.iid == result.mrIid } ?: return@forEach
+            if (result.mrIid !in mergeRequestIids) return@forEach
 
             // Process discussions (threads and comments)
             result.discussions.forEach { discussion ->
@@ -153,7 +156,7 @@ class GetReviewLeaderboard(
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
                                 builder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
-                                offerFirstCommentCandidate(builder, result, noteDateTime)
+                                ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                             }
                         }
                     }
@@ -216,7 +219,7 @@ class GetReviewLeaderboard(
                                         // Offered to EVERY note author (replies in someone else's
                                         // thread included) - exactly the "any comment counts"
                                         // semantics of the metric.
-                                        offerFirstCommentCandidate(noteBuilder, result, noteDateTime)
+                                        ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                                     }
                                 }
                             }
@@ -283,34 +286,47 @@ class GetReviewLeaderboard(
         // In-page interval slices: every dated list is filtered to the window and the
         // entries are rebuilt from the filtered stats, so each tab is a full recalc,
         // not a cosmetic subset of the master table.
-        val slices = ReportIntervals.computeIntervalWindows(periodEnd).map { window ->
-            val sliceMrCount = mergeRequests.count { mr ->
-                val created = parseDate(mr.createdAt)
-                created != null && isInDateRange(created, window.start, window.end)
-            }
-            val sliceAuthorCount = mergeRequests
-                .filter { mr ->
-                    val created = parseDate(mr.createdAt)
-                    created != null && isInDateRange(created, window.start, window.end)
-                }
-                .map { it.author.id }
-                .toSet()
-                .size
-
-            val sliceEntries = calculateSliceEntries(
-                entries = positionedEntries,
-                windowStart = window.start,
-                windowEnd = window.end,
-                sliceMrCount = sliceMrCount,
-                sliceAuthorCount = sliceAuthorCount
-            ).mapIndexed { index, entry -> entry.copy(position = index + 1) }
-
-            LeaderboardSlice(
-                window = window,
-                entries = sliceEntries,
-                mrCount = sliceMrCount,
-                authorCount = sliceAuthorCount
+        // A retro report (explicit from_date/to_date) gets a single CUSTOM slice reusing
+        // the master entries as-is - the master data is already bounded to the requested
+        // window, so wider tabs would relabel that same data as "all time" etc.
+        val sliceWindows = ReportIntervals.windowsFor(fromDate, toDate)
+        val slices = if (sliceWindows.singleOrNull()?.interval == ReportInterval.CUSTOM) {
+            listOf(
+                LeaderboardSlice(
+                    window = sliceWindows.first(),
+                    entries = positionedEntries,
+                    mrCount = totalMrCount,
+                    authorCount = totalAuthorCount
+                )
             )
+        } else {
+            // Created dates are parsed once and reused by every window (the MR list is
+            // the same for all slices, only the window bounds differ).
+            val mrsWithCreatedDate: List<Pair<MergeRequest, LocalDate>> = mergeRequests.mapNotNull { mr ->
+                parseDate(mr.createdAt)?.let { mr to it }
+            }
+            sliceWindows.map { window ->
+                val windowMrs = mrsWithCreatedDate.filter { (_, created) ->
+                    isInDateRange(created, window.start, window.end)
+                }
+                val sliceMrCount = windowMrs.size
+                val sliceAuthorCount = windowMrs.map { it.first.author.id }.toSet().size
+
+                val sliceEntries = calculateSliceEntries(
+                    entries = positionedEntries,
+                    windowStart = window.start,
+                    windowEnd = window.end,
+                    sliceMrCount = sliceMrCount,
+                    sliceAuthorCount = sliceAuthorCount
+                ).mapIndexed { index, entry -> entry.copy(position = index + 1) }
+
+                LeaderboardSlice(
+                    window = window,
+                    entries = sliceEntries,
+                    mrCount = sliceMrCount,
+                    authorCount = sliceAuthorCount
+                )
+            }
         }
 
         // Calculate team stats
@@ -347,23 +363,6 @@ class GetReviewLeaderboard(
             discussions = discussionsDeferred.await(),
             approvalStatus = approvalsDeferred.await()
         )
-    }
-
-    /**
-     * Offers one note as a "time to first comment" candidate for its author: any non-system
-     * comment counts (thread start, individual note, reply in someone else's thread), the
-     * builder keeps the minimum per MR. Approvals are not notes and never reach this point.
-     */
-    private fun offerFirstCommentCandidate(
-        builder: ReviewerStatsBuilder,
-        result: MrProcessingResult,
-        noteDateTime: LocalDateTime?
-    ) {
-        if (noteDateTime == null) return
-        val duration = Duration.between(result.mrCreatedAt, noteDateTime)
-        if (!duration.isNegative) {
-            builder.firstComments.offer(result.mrIid, noteDateTime.toLocalDate(), duration)
-        }
     }
 
     private fun buildLeaderboardEntry(
@@ -590,21 +589,17 @@ class GetReviewLeaderboard(
     ): List<ReviewLeaderboardEntry> {
         return entries
             .map { entry ->
-                // Filter dated data to the window
-                val sliceApproves = entry.stats.datedApproves.count { isInDateRange(it.date, windowStart, windowEnd) }
-                val sliceThreads = entry.stats.datedThreads.count { isInDateRange(it.date, windowStart, windowEnd) }
-                val sliceComments = entry.stats.datedComments.count { isInDateRange(it.date, windowStart, windowEnd) }
-                val sliceDetailedComments = entry.stats.datedDetailedComments.count { isInDateRange(it.date, windowStart, windowEnd) }
+                // Filter dated data to the window - each list is filtered once and the
+                // counters below read the filtered lists' sizes.
+                val sliceApprovesList = entry.stats.datedApproves.filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceThreadsList = entry.stats.datedThreads.filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceCommentsList = entry.stats.datedComments.filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceDetailedCommentsList = entry.stats.datedDetailedComments.filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceMrActivityList = entry.stats.datedMrActivity.filter { isInDateRange(it.date, windowStart, windowEnd) }
+                val sliceAuthorActivityList = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, windowStart, windowEnd) }
 
-                val sliceMrIds = entry.stats.datedMrActivity
-                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
-                    .map { it.mrId }
-                    .toSet()
-
-                val sliceAuthorIds = entry.stats.datedAuthorActivity
-                    .filter { isInDateRange(it.date, windowStart, windowEnd) }
-                    .map { it.authorId }
-                    .toSet()
+                val sliceMrIds = sliceMrActivityList.map { it.mrId }.toSet()
+                val sliceAuthorIds = sliceAuthorActivityList.map { it.authorId }.toSet()
 
                 val sliceActivity = entry.stats.dailyActivity.filter { (date, _) ->
                     isInDateRange(date, windowStart, windowEnd)
@@ -622,22 +617,22 @@ class GetReviewLeaderboard(
                 // Create new stats for the window
                 val sliceStats = ReviewerStats(
                     user = entry.user,
-                    approves = sliceApproves,
-                    threads = sliceThreads,
-                    comments = sliceComments,
-                    detailedComments = sliceDetailedComments,
+                    approves = sliceApprovesList.size,
+                    threads = sliceThreadsList.size,
+                    comments = sliceCommentsList.size,
+                    detailedComments = sliceDetailedCommentsList.size,
                     mrIdsWithActivity = sliceMrIds,
                     authorIdsReviewed = sliceAuthorIds,
                     dailyActivity = sliceActivity,
                     datedFirstComments = sliceFirstComments,
                     lateNightActivityCount = sliceLateNightActivity.size,
                     totalMrEngagementHours = sumMrEngagementHours(sliceMrActivitySpan),
-                    datedApproves = entry.stats.datedApproves.filter { isInDateRange(it.date, windowStart, windowEnd) },
-                    datedThreads = entry.stats.datedThreads.filter { isInDateRange(it.date, windowStart, windowEnd) },
-                    datedComments = entry.stats.datedComments.filter { isInDateRange(it.date, windowStart, windowEnd) },
-                    datedDetailedComments = entry.stats.datedDetailedComments.filter { isInDateRange(it.date, windowStart, windowEnd) },
-                    datedMrActivity = entry.stats.datedMrActivity.filter { isInDateRange(it.date, windowStart, windowEnd) },
-                    datedAuthorActivity = entry.stats.datedAuthorActivity.filter { isInDateRange(it.date, windowStart, windowEnd) },
+                    datedApproves = sliceApprovesList,
+                    datedThreads = sliceThreadsList,
+                    datedComments = sliceCommentsList,
+                    datedDetailedComments = sliceDetailedCommentsList,
+                    datedMrActivity = sliceMrActivityList,
+                    datedAuthorActivity = sliceAuthorActivityList,
                     datedLateNightActivity = sliceLateNightActivity,
                     datedMrActivitySpan = sliceMrActivitySpan,
                     datedSelfResolveDelays = sliceSelfResolveDelays

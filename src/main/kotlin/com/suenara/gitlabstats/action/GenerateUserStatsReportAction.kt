@@ -3,9 +3,7 @@ package com.suenara.gitlabstats.action
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
-import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.ReportCategory
-import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
@@ -14,7 +12,6 @@ import com.suenara.gitlabstats.usecase.UserFilter
 import com.suenara.gitlabstats.usecase.WhitelistUserFilter
 import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
-import java.time.LocalDate
 
 /**
  * Action to generate comprehensive user statistics report as HTML.
@@ -25,13 +22,25 @@ import java.time.LocalDate
  *   "action": "generate_user_stats_report",
  *   "project": "project-name" or 123,
  *   "project_name": "Android App",  // optional display name for navigation
- *   "from_date": "2024-03-01",     // optional, ISO format
- *   "to_date": "2024-03-31",       // optional, ISO format
+ *   "from_date": "2024-03-01",     // optional, ISO format (retro window start; see below)
+ *   "to_date": "2024-03-31",       // optional, ISO format (retro window end; see below)
  *   "output": "report-filename",   // output filename (without .html)
  *   "exclude_users": ["bot-username", "service-account"],  // optional, list of usernames to exclude
  *   "zone_names": ["лидеры", "выше нормы", "в норме", "ниже нормы"],  // optional, best to worst
  *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
+ *
+ * from_date/to_date semantics: omitting both dates yields the standard in-page interval
+ * tabs (week / month / quarter / half-year / report half-year / all time, default "month").
+ * Giving at least one date switches the report to retro mode: the page contains a single
+ * custom tab covering exactly the requested window; an omitted boundary stays open
+ * (from ReportInterval.ALL_TIME_START, i.e. 2000-01-01, or until today). A lone
+ * from_date or to_date is honoured the same way as the pair.
+ *
+ * Output:
+ * - HTML report in reports/$output.html
+ * - CSV summary in summary/$date $output.csv (default interval, or the retro window)
+ * - JSON artifact in reports/$output.json with per-interval data for the page's client-side JS
  */
 class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) : ReportGeneratingAction {
     override val name: String = "generate_user_stats_report"
@@ -103,21 +112,20 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
             else -> BotUserFilter()
         }
 
-        // Interval windows: an explicit from_date/to_date yields a single tab with
-        // exactly that window (retro reports), otherwise the standard in-page intervals.
-        val windows = if (fromDate != null && toDate != null) {
-            listOf(IntervalWindow(ReportInterval.CUSTOM, LocalDate.parse(fromDate), LocalDate.parse(toDate)))
-        } else {
-            ReportIntervals.computeIntervalWindows(LocalDate.now())
-        }
+        // Interval windows: ANY explicitly declared date bound yields a single CUSTOM
+        // tab with the requested range (a missing bound stays open - all-time sentinel
+        // / today), otherwise the standard in-page intervals.
+        val windows = ReportIntervals.windowsFor(fromDate, toDate)
 
-        // Collect full stats with user filter. One GetFullUserStats call per window:
-        // for merged/closed MRs the cost is roughly a multiple of a single all-time run
-        // (MR lists and their discussions/approvals come from the ObjectBox cache), but
-        // opened MRs are NOT cached the same way (getWithChanges does not cache them at
-        // all, discussions/approvals use a 1h TTL), so every window containing opened
-        // MRs re-fetches them from the API. Accepted trade-off for a monthly run; the
-        // alternative is a collect/aggregate refactor of the 537-line GetFullUserStats.
+        // Collect full stats with user filter. One GetFullUserStats call per window.
+        // The MR LIST is fetched from the API on every call (getAll with date filters
+        // never takes the cache early-return path; the MR cache is only refilled along
+        // the way), while discussions/approvals of merged/closed MRs come from the
+        // ObjectBox cache. Opened MRs are effectively uncached (getWithChanges does not
+        // cache them at all, discussions/approvals use a 1h TTL), so every window
+        // containing opened MRs re-fetches them from the API. Accepted trade-off for a
+        // monthly run; the alternative is a collect/aggregate refactor of the 537-line
+        // GetFullUserStats.
         val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
         val statsByInterval = windows.map { window ->
             window to getFullUserStats(projectId, window.start.toString(), window.end.toString())
@@ -129,8 +137,8 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
 
         // Default interval: "month" (the page's default tab); retro reports have a
         // single custom window which is then the default.
-        val defaultEntry = statsByInterval.firstOrNull { it.first.interval == ReportInterval.MONTH }
-            ?: statsByInterval.first()
+        val defaultWindow = ReportIntervals.defaultWindow(windows)
+        val defaultEntry = statsByInterval.first { it.first === defaultWindow }
 
         // CSV summary mirrors the default interval
         useCaseFactory.writeFullStatsToFile(output, defaultEntry.second, zoneNames = zoneNames, zoneMultipliers = zoneMultipliers)

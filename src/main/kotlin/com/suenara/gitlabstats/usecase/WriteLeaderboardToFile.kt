@@ -38,14 +38,16 @@ class WriteLeaderboardToFile {
             // Data rows
             entries.forEachIndexed { index, entry ->
                 val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
-                val avgTime = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+                val medianTime = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
                 val selfResolveTime = entry.medianSelfResolveTime?.let { formatDuration(it) } ?: "н/д"
                 val quality = if (entry.reviewQuality > 0) String.format("%.2f", entry.reviewQuality) else "н/д"
 
+                // All quoted fields go through escapeCsv: a display name containing a
+                // double quote would otherwise terminate the field early and break the row.
                 appendLine(
                     "${entry.position}," +
-                    "\"${entry.user.username}\"," +
-                    "\"${entry.user.name}\"," +
+                    "\"${escapeCsv(entry.user.username)}\"," +
+                    "\"${escapeCsv(entry.user.name)}\"," +
                     "${String.format("%.0f", entry.engagementScore)}," +
                     "${entry.stats.approves}," +
                     "${entry.stats.threads}," +
@@ -55,9 +57,9 @@ class WriteLeaderboardToFile {
                     "$quality," +
                     "${entry.streak}," +
                     "${entry.maxStreak}," +
-                    "$avgTime," +
+                    "$medianTime," +
                     "$selfResolveTime," +
-                    "\"$badges\"," +
+                    "\"${escapeCsv(badges)}\"," +
                     "\"${escapeCsv(zones.getOrElse(index) { "-" })}\""
                 )
             }

@@ -29,22 +29,22 @@ data class ReviewerStats(
     // activity there - counting comments, threads and approvals alike, not just comments.
     // In hours. Backs the MARATHON_RUNNER badge.
     val totalMrEngagementHours: Double = 0.0,
-    // Date-tracked data for quantum calculations
+    // Date-tracked data for interval-slice calculations
     val datedApproves: List<DatedActivity>,     // Approves with dates
     val datedThreads: List<DatedActivity>,      // Threads with dates
     val datedComments: List<DatedActivity>,     // Comments with dates
     val datedDetailedComments: List<DatedActivity>, // Detailed comments with dates
     val datedMrActivity: List<DatedMrActivity>, // MR activity with dates
     val datedAuthorActivity: List<DatedAuthorActivity>, // Author reviews with dates
-    val datedLateNightActivity: List<DatedActivity> = emptyList(), // Late-night hits with dates, for quantum recalculation
-    val datedMrActivitySpan: List<DatedMrActivitySpan> = emptyList(), // Per-MR first/last activity timestamp, for quantum recalculation
+    val datedLateNightActivity: List<DatedActivity> = emptyList(), // Late-night hits with dates, for interval-slice recalculation
+    val datedMrActivitySpan: List<DatedMrActivitySpan> = emptyList(), // Per-MR first/last activity timestamp, for interval-slice recalculation
     // Self-resolve delay per thread resolved by its own author, dated by resolve date
     // (a resolve can happen much later than the thread was created). See ReviewerMetrics.selfResolveDelay.
     val datedSelfResolveDelays: List<DatedDuration> = emptyList(),
 )
 
 /**
- * Activity with date for filtering by quantum period.
+ * Activity with date for filtering by an interval window.
  */
 data class DatedActivity(
     val date: LocalDate,
@@ -68,7 +68,7 @@ data class DatedAuthorActivity(
 )
 
 /**
- * A single reviewer activity timestamp within one MR, filed under [date] for quantum-period
+ * A single reviewer activity timestamp within one MR, filed under [date] for interval-window
  * filtering. Multiple entries per MR are reduced to a first/last span when recomputing
  * MARATHON_RUNNER's metric for a window (see GetReviewLeaderboard.calculateSliceEntries).
  */

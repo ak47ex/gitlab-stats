@@ -3,13 +3,13 @@ package com.suenara.gitlabstats.usecase
 import com.suenara.gitlabstats.model.DeveloperXP
 import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.QuestPeriod
-import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.TeamAchievementStatus
 import com.suenara.gitlabstats.model.TeamAchievementsResult
 import com.suenara.gitlabstats.model.UserQuest
 import com.suenara.gitlabstats.model.UserQuestStatus
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.StreakCalculator
@@ -46,17 +46,26 @@ class GenerateGamificationReport {
     ) {
         val xpCalculator = CalculateDeveloperXP()
 
-        val html = generateHtml(fileName, title, slices, xpCalculator, generateProfiles)
+        // XP per user per slice, computed ONCE and shared by the page and the profile
+        // pages (previously the default slice's XP map was computed twice).
+        val xpsBySlice = slices.associateWith { slice ->
+            slice.stats.associateWith { stats -> xpCalculator(stats) }
+        }
+
+        // Default interval: "month" (retro reports carry a single CUSTOM window).
+        val defaultSlice = slices.first { it.window === ReportIntervals.defaultWindow(slices.map { it.window }) }
+
+        val html = generateHtml(fileName, title, slices, xpsBySlice, defaultSlice, generateProfiles)
         val file = File("reports/$fileName.html")
         file.parentFile.mkdirs()
         file.writeText(html)
 
         if (generateProfiles) {
-            // Player profile pages are generated for the DEFAULT interval ("month")
-            // only - one page per player per report, not one per interval tab; the
-            // profiles exist to be linked from the report's default view.
-            val defaultSlice = slices.firstOrNull { it.window.interval == ReportInterval.MONTH } ?: slices.first()
-            val userXps = defaultSlice.stats.associateWith { xpCalculator(it) }
+            // Player profile pages are generated for the DEFAULT interval only - one
+            // page per player per report, not one per interval tab; the profiles exist
+            // to be linked from the report's default view (cards in other tabs render
+            // without the profile link, see generateHtml).
+            val userXps = xpsBySlice.getValue(defaultSlice)
             for (userStats in defaultSlice.stats) {
                 val xp = userXps[userStats] ?: continue
                 val questStatus = defaultSlice.quests.find { it.user.id == userStats.user.id }
@@ -92,36 +101,24 @@ class GenerateGamificationReport {
         fileName: String,
         title: String,
         slices: List<GamificationSlice>,
-        xpCalculator: CalculateDeveloperXP,
+        xpsBySlice: Map<GamificationSlice, Map<GetFullUserStats.UserFullStats, DeveloperXP>>,
+        defaultSlice: GamificationSlice,
         generateProfiles: Boolean
     ): String {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
-        // Default active tab: the "month" window when present (retro reports with an
-        // explicit date range carry a single CUSTOM window).
-        val defaultSlice = slices.firstOrNull { it.window.interval == ReportInterval.MONTH } ?: slices.first()
-
-        val tabsHtml = if (slices.size > 1) {
-            """
-            <div class="tabs-container">
-                <div class="tabs">
-                    ${slices.joinToString("\n") { slice ->
-                        val activeClass = if (slice === defaultSlice) " active" else ""
-                        val id = slice.window.interval.id
-                        """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${slice.window.interval.title}</div>"""
-                    }}
-                </div>
-            </div>
-            """
-        } else ""
+        val tabsHtml = IntervalTabsHtml.generateIntervalTabs(
+            windows = slices.map { it.window },
+            defaultId = defaultSlice.window.interval.id
+        )
 
         fun subtitleFor(slice: GamificationSlice): String =
             "${displayFormatter.format(slice.window.start)} — ${displayFormatter.format(slice.window.end)} • ${slice.stats.size} игроков"
 
-        // Each interval renders its own team section and player leaderboard; XP is
-        // computed per slice from that slice's stats.
+        // Each interval renders its own team section and player leaderboard; XP comes
+        // from the per-slice maps computed once in [invoke].
         val sliceSections = slices.joinToString("\n") { slice ->
-            val userXps = slice.stats.associateWith { xpCalculator(it) }
+            val userXps = xpsBySlice.getValue(slice)
             // Username breaks ties so players with equal XP keep a stable order (td-010).
             val sortedStats = slice.stats.sortedWith(
                 compareByDescending<GetFullUserStats.UserFullStats> { userXps[it]?.xp ?: 0L }
@@ -136,7 +133,11 @@ class GenerateGamificationReport {
                     <div class="section-title">🏆 Лидерборд</div>
                     <div class="leaderboard-grid">
                         ${sortedStats.mapIndexed { index, userStats ->
-                            val profileHref = if (generateProfiles) "${profileFileName(fileName, userStats.user.username)}.html" else null
+                            // Profile pages exist only for the default interval; a link
+                            // from another tab would point to a file that is never written.
+                            val profileHref = if (generateProfiles && slice === defaultSlice) {
+                                "${profileFileName(fileName, userStats.user.username)}.html"
+                            } else null
                             generatePlayerCard(
                                 index + 1, userStats, userXps[userStats]!!,
                                 slice.quests.find { it.user.id == userStats.user.id },

@@ -2,11 +2,11 @@ package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.model.IntervalWindow
-import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeJsonForInlineScript
+import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.ZoneClassifier
@@ -59,24 +59,13 @@ class GenerateUserStatsHtml {
         val dateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
-        // Default active tab: the "month" window when present (retro reports with an
-        // explicit date range carry a single CUSTOM window).
-        val defaultWindow = statsByInterval.firstOrNull { it.first.interval == ReportInterval.MONTH }?.first
-            ?: statsByInterval.first().first
+        // Default active tab: the "month" window (retro reports carry a single CUSTOM one).
+        val defaultWindow = ReportIntervals.defaultWindow(statsByInterval.map { it.first })
 
-        val tabsHtml = if (statsByInterval.size > 1) {
-            """
-            <div class="tabs-container">
-                <div class="tabs">
-                    ${statsByInterval.joinToString("\n") { (window, _) ->
-                        val activeClass = if (window === defaultWindow) " active" else ""
-                        val id = window.interval.id
-                        """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${window.interval.title}</div>"""
-                    }}
-                </div>
-            </div>
-            """
-        } else ""
+        val tabsHtml = IntervalTabsHtml.generateIntervalTabs(
+            windows = statsByInterval.map { it.first },
+            defaultId = defaultWindow.interval.id
+        )
 
         // Each interval renders its own card grid: average card, zones and calendars are
         // computed per window (stats come from a separate GetFullUserStats call per window).

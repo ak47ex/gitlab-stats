@@ -1,17 +1,21 @@
 package com.suenara.gitlabstats.usecase
 
+import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.model.Badge
 import com.suenara.gitlabstats.model.BadgeWithLevel
-import com.suenara.gitlabstats.model.ReportInterval
 import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
 import com.suenara.gitlabstats.model.ReviewLeaderboardResult
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeJsonForInlineScript
 import com.suenara.gitlabstats.usecase.html.HtmlFormatting.formatDuration
+import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.ZoneClassifier
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -22,6 +26,19 @@ import java.util.*
  * Russian localization.
  */
 class GenerateReviewLeaderboardHtml {
+
+    private val json = JsonFactory()
+
+    /**
+     * Per-interval payload for the shared interval-switching script
+     * (see [ReportScripts.INTERVAL_TABS_JS]): `text` values are assigned via
+     * textContent, `html` values (pre-rendered page markup) via innerHTML.
+     */
+    @Serializable
+    private data class IntervalTabData(
+        val text: Map<String, String>,
+        val html: Map<String, String>
+    )
 
     suspend operator fun invoke(
         fileName: String,
@@ -44,15 +61,16 @@ class GenerateReviewLeaderboardHtml {
     ): String {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
-        // Default active tab is the "month" window (falls back to the first slice).
-        val defaultSlice = result.slices.firstOrNull { it.window.interval == ReportInterval.MONTH }
-            ?: result.slices.first()
+        // Default active tab: the "month" window (retro reports carry a single CUSTOM one).
+        val defaultWindow = ReportIntervals.defaultWindow(result.slices.map { it.window })
+        val defaultSlice = result.slices.first { it.window === defaultWindow }
+        val defaultId = defaultWindow.interval.id
 
-        val tabsHtml = result.slices.joinToString("\n") { slice ->
-            val activeClass = if (slice === defaultSlice) " active" else ""
-            val id = slice.window.interval.id
-            """<div class="tab$activeClass" data-interval-tab="$id" onclick="showInterval('$id')">${slice.window.interval.title}</div>"""
-        }
+        val tabsHtml = IntervalTabsHtml.generateIntervalTabs(
+            windows = result.slices.map { it.window },
+            defaultId = defaultId,
+            showIfSingle = true
+        )
 
         // Zones are cut relative to the median engagement score, computed separately per
         // slice (each table ranks its own entries).
@@ -78,24 +96,35 @@ class GenerateReviewLeaderboardHtml {
 
         val searchTargets = result.slices.joinToString(", ") { "#interval-${it.window.interval.id} tbody tr" }
 
-        // Per-slice header counters and summary/recommendations markup for the shared
-        // interval-switching script (see ReportScripts.INTERVAL_TABS_JS).
-        val intervalDataJs = result.slices.joinToString(",\n") { slice ->
-            """
-            "${slice.window.interval.id}": {
-                text: {
-                    subtitle: "${displayFormatter.format(slice.window.start)} — ${displayFormatter.format(slice.window.end)}",
-                    mrCount: ${slice.mrCount},
-                    authorCount: ${slice.authorCount},
-                    reviewerCount: ${slice.entries.size}
-                },
-                html: {
-                    summary: `${generateSummarySection(slice.entries)}`,
-                    recommendations: `${generateRecommendationsSection(slice.entries)}`
-                }
-            }
-            """
+        // Summary/recommendations markup per slice, computed ONCE - the default slice's
+        // markup is reused for the static body below instead of being regenerated.
+        val sliceMarkup = result.slices.associate { slice ->
+            slice.window.interval.id to Pair(
+                generateSummarySection(slice.entries),
+                generateRecommendationsSection(slice.entries)
+            )
         }
+
+        // Per-slice payload for the shared interval-switching script, serialized as JSON
+        // and escaped for an inline <script>. The html values are page markup containing
+        // GitLab-controlled user names: putting them into a JS template literal would let
+        // a backtick or ${ in a display name break out of the string (escapeHtml does
+        // not cover those characters), so the JSON path is mandatory here.
+        val intervalData = result.slices.associate { slice ->
+            slice.window.interval.id to IntervalTabData(
+                text = mapOf(
+                    "subtitle" to "${displayFormatter.format(slice.window.start)} — ${displayFormatter.format(slice.window.end)}",
+                    "mrCount" to slice.mrCount.toString(),
+                    "authorCount" to slice.authorCount.toString(),
+                    "reviewerCount" to slice.entries.size.toString()
+                ),
+                html = mapOf(
+                    "summary" to sliceMarkup.getValue(slice.window.interval.id).first,
+                    "recommendations" to sliceMarkup.getValue(slice.window.interval.id).second
+                )
+            )
+        }
+        val intervalDataJs = escapeJsonForInlineScript(json.encodeToString(intervalData))
 
         return """
 <!DOCTYPE html>
@@ -372,7 +401,7 @@ class GenerateReviewLeaderboardHtml {
     </div>
 
     <div class="summary-section" id="summary-section" data-interval-html="summary">
-        ${generateSummarySection(defaultSlice.entries)}
+        ${sliceMarkup.getValue(defaultId).first}
     </div>
 
     <div class="search-container">
@@ -384,22 +413,16 @@ class GenerateReviewLeaderboardHtml {
         >
     </div>
 
-    <div class="tabs-container">
-        <div class="tabs">
-            $tabsHtml
-        </div>
-    </div>
+    $tabsHtml
 
     $sliceContainers
 
     <div class="recommendations-section" id="recommendations" data-interval-html="recommendations">
-        ${generateRecommendationsSection(defaultSlice.entries)}
+        ${sliceMarkup.getValue(defaultId).second}
     </div>
 
     <script>
-        const intervalData = {
-            $intervalDataJs
-        };
+        const intervalData = $intervalDataJs;
 
         ${ReportScripts.INTERVAL_TABS_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
@@ -609,7 +632,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="recommendation-card positive">
                     <div class="recommendation-title">🌟 Высокий охват MR</div>
                     <div class="recommendation-detail">
-                        ${highCoverageReviewers.take(5).map { "${it.user.name} (${String.format("%.0f%%", it.mrCoverage)})" }.joinToString(", ")} покрывают большой процент MR.
+                        ${highCoverageReviewers.take(5).map { "${escapeHtml(it.user.name)} (${String.format("%.0f%%", it.mrCoverage)})" }.joinToString(", ")} покрывают большой процент MR.
                         Отличная работа по охвату кодовой базы!
                     </div>
                 </div>
@@ -623,7 +646,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="recommendation-card positive">
                     <div class="recommendation-title">🤝 Командные игроки</div>
                     <div class="recommendation-detail">
-                        ${highDiversityReviewers.take(5).map { "${it.user.name} (${String.format("%.0f%%", it.authorDiversity)})" }.joinToString(", ")} ревьюят MR от широкого круга авторов.
+                        ${highDiversityReviewers.take(5).map { "${escapeHtml(it.user.name)} (${String.format("%.0f%%", it.authorDiversity)})" }.joinToString(", ")} ревьюят MR от широкого круга авторов.
                         Это способствует лучшему обмену знаниями в команде!
                     </div>
                 </div>
@@ -637,7 +660,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="recommendation-card positive">
                     <div class="recommendation-title">🛡️ Стражи качества</div>
                     <div class="recommendation-detail">
-                        ${highQualityReviewers.take(5).map { "${it.user.name} (${String.format("%.1f", it.reviewQuality)} тредов/аппрув)" }.joinToString(", ")} проводят глубокие ревью.
+                        ${highQualityReviewers.take(5).map { "${escapeHtml(it.user.name)} (${String.format("%.1f", it.reviewQuality)} тредов/аппрув)" }.joinToString(", ")} проводят глубокие ревью.
                         Стоит рассмотреть их как менторов для остальных!
                     </div>
                 </div>
@@ -653,7 +676,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="recommendation-card">
                     <div class="recommendation-title">⏰ Время реакции</div>
                     <div class="recommendation-detail">
-                        ${slowReviewers.take(3).map { "${it.user.name} (${formatDuration(it.medianTimeToFirstComment!!)})" }.joinToString(", ")} имеют большую медиану времени до 1-го коммента.
+                        ${slowReviewers.take(3).map { "${escapeHtml(it.user.name)} (${formatDuration(it.medianTimeToFirstComment!!)})" }.joinToString(", ")} имеют большую медиану времени до 1-го коммента.
                         Возможно, стоит настроить уведомления или выделить слоты для ревью.
                     </div>
                 </div>
@@ -669,7 +692,7 @@ class GenerateReviewLeaderboardHtml {
                 <div class="recommendation-card">
                     <div class="recommendation-title">💡 Диверсификация авторов</div>
                     <div class="recommendation-detail">
-                        ${lowDiversityReviewers.take(3).map { "${it.user.name} (${String.format("%.0f%%", it.authorDiversity)})" }.joinToString(", ")} ревьюят MR ограниченного круга авторов.
+                        ${lowDiversityReviewers.take(3).map { "${escapeHtml(it.user.name)} (${String.format("%.0f%%", it.authorDiversity)})" }.joinToString(", ")} ревьюят MR ограниченного круга авторов.
                         Рассмотрите ротацию назначений ревью для лучшего покрытия команды.
                     </div>
                 </div>

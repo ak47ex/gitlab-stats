@@ -38,4 +38,31 @@ object ReportIntervals {
         }
         return IntervalWindow(ReportInterval.REPORT_HALF, start, minOf(calendarEnd, anchor))
     }
+
+    /**
+     * The default (initially active) window of a report: "month" when present, the
+     * first window otherwise (retro reports carry a single CUSTOM window).
+     */
+    fun defaultWindow(windows: List<IntervalWindow>): IntervalWindow =
+        windows.firstOrNull { it.interval == ReportInterval.MONTH } ?: windows.first()
+
+    /**
+     * Windows for a report declaration: ANY explicitly declared date bound ([fromDate]
+     * or [toDate]) means a retro report with a single CUSTOM window covering exactly
+     * the requested range. A missing bound stays open: start falls back to the
+     * all-time sentinel (see [ReportInterval.ALL_TIME_START]), end to today. Without
+     * any dates the report gets the six standard in-page intervals.
+     */
+    fun windowsFor(fromDate: String?, toDate: String?): List<IntervalWindow> =
+        if (fromDate != null || toDate != null) {
+            listOf(
+                IntervalWindow(
+                    interval = ReportInterval.CUSTOM,
+                    start = fromDate?.let(LocalDate::parse) ?: ReportInterval.ALL_TIME_START,
+                    end = toDate?.let(LocalDate::parse) ?: LocalDate.now()
+                )
+            )
+        } else {
+            computeIntervalWindows(LocalDate.now())
+        }
 }

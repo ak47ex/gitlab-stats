@@ -36,6 +36,13 @@ object ReviewerMetrics {
      * master window; a thread branch adds its own guards) cut off some comments
      * (e.g. notes outside a retro-report window). In the default all-time scenario
      * this matches the existing pipeline behaviour.
+     *
+     * Interval slices: an MR enters the timing metric of a window by the date of
+     * its EARLIEST qualifying comment (the [DatedDuration] date kept per MR above).
+     * An MR whose earliest comment predates a narrow window stays absent from that
+     * window's timing metric even when the reviewer left later comments inside the
+     * window - those later comments still count in the activity metrics
+     * (e.g. datedComments), but the per-MR minimum is dated by the earliest one.
      */
     class FirstCommentsByMr {
         private val minByMr = mutableMapOf<Long, DatedDuration>()
@@ -50,6 +57,25 @@ object ReviewerMetrics {
 
         /** One value per MR (its earliest qualifying comment). */
         fun toList(): List<DatedDuration> = minByMr.values.toList()
+    }
+
+    /**
+     * Offers one note as a "time to first comment" candidate for its author: the
+     * duration from MR creation to the note, kept per MR by [FirstCommentsByMr]
+     * (non-negative values only). Used by both pipelines at their note loops - the
+     * formula lives here, while the guards (non-system, author not filtered out, note
+     * date within the window) stay with the pipelines because their guard sets differ.
+     */
+    fun offerFirstComment(
+        firstComments: FirstCommentsByMr,
+        mrIid: Long,
+        mrCreatedAt: LocalDateTime,
+        noteDateTime: LocalDateTime
+    ) {
+        val duration = Duration.between(mrCreatedAt, noteDateTime)
+        if (!duration.isNegative) {
+            firstComments.offer(mrIid, noteDateTime.toLocalDate(), duration)
+        }
     }
 
     /**
