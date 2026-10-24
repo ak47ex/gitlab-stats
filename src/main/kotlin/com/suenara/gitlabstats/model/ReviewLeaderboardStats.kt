@@ -16,7 +16,10 @@ data class ReviewerStats(
     val mrIdsWithActivity: Set<Long>,       // MR IDs where reviewer was active
     val authorIdsReviewed: Set<Long>,       // Unique authors reviewed
     val dailyActivity: Map<LocalDate, Int>, // Activity by date
-    val firstCommentTimes: List<Duration>,  // Time from MR creation to first comment
+    // One entry per MR the reviewer commented in: time from MR creation to the reviewer's
+    // earliest qualifying comment (thread start, individual note or reply in someone
+    // else's thread). Date = date of that earliest comment. Raw values, aggregate = median.
+    val datedFirstComments: List<DatedDuration>,
     // Late-night activity counter (see LATE_NIGHT_HOUR_START), kept separate from
     // dailyActivity since that Map<LocalDate, Int> loses time-of-day and is read in
     // 20+ places (StreakCalculator, Quest.kt, CalculateDeveloperXP, ...) - same pattern
@@ -73,6 +76,14 @@ data class DatedMrActivitySpan(
 )
 
 /**
+ * Duration with a date anchor for re-filtering by interval.
+ */
+data class DatedDuration(
+    val date: LocalDate,
+    val duration: Duration
+)
+
+/**
  * Single entry in the leaderboard with calculated metrics.
  */
 data class ReviewLeaderboardEntry(
@@ -82,7 +93,7 @@ data class ReviewLeaderboardEntry(
     val mrCoverage: Double,                 // % of MRs with activity
     val authorDiversity: Double,            // % of unique authors reviewed
     val reviewQuality: Double,              // threads per approve
-    val avgTimeToFirstComment: Duration?,   // Average time to first comment
+    val medianTimeToFirstComment: Duration?,  // Median time to first comment per MR
     val streak: Int,                        // Current streak (weekends don't break)
     val maxStreak: Int,                     // Maximum streak in period
     val badges: List<BadgeWithLevel>,
@@ -196,7 +207,7 @@ enum class Badge(
         id = "speedy_reviewer",
         displayName = "Скоростной ревьювер",
         icon = "⚡",
-        description = "Среднее время до коммента (часы, меньше = лучше)",
+        description = "Медиана времени до 1-го комментария (часы, меньше = лучше)",
         easterEgg = "\"Gotta go fast!\" - Sonic",
         levels = listOf(
             BadgeLevel(1, "Быстрый", 8.0, "⚡"),

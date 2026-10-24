@@ -29,12 +29,12 @@ class WriteLeaderboardToFile {
 
         val content = buildString {
             // Header
-            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Среднее время,Достижения,Зона")
+            appendLine("Позиция,Username,Имя,Engagement Score,Аппрувы,Треды,Комменты,MR Coverage %,Author Diversity %,Качество,Текущий Streak,Макс. Streak,Медиана до 1-го коммента,Достижения,Зона")
 
             // Data rows
             result.entries.forEachIndexed { index, entry ->
                 val badges = entry.badges.joinToString("; ") { "${it.displayIcon} ${it.displayText}" }
-                val avgTime = entry.avgTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+                val avgTime = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
                 val quality = if (entry.reviewQuality > 0) String.format("%.2f", entry.reviewQuality) else "н/д"
 
                 appendLine(

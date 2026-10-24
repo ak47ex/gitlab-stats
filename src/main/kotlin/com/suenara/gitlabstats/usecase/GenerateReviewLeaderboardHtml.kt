@@ -12,7 +12,6 @@ import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.ZoneClassifier
 import java.io.File
-import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.*
@@ -46,19 +45,17 @@ class GenerateReviewLeaderboardHtml {
         val quantumFormatter = DateTimeFormatter.ofPattern("dd MMM")
 
         val topEntry = result.entries.firstOrNull()
-        val avgTimeDisplay = result.entries
-            .mapNotNull { it.avgTimeToFirstComment }
-            .takeIf { it.isNotEmpty() }
-            ?.let { Duration.ofMillis(it.map { d -> d.toMillis() }.average().toLong()) }
-            ?.let { formatDuration(it) } ?: "н/д"
+        // Pooled median over the raw per-MR values of all reviewers (not a median of
+        // medians), so heavy reviewers weigh in proportionally to their MR count.
+        val avgTimeDisplay = ReviewerMetrics.medianDuration(
+            result.entries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
 
         // Quantum period stats
         val quantumTopEntry = result.quantumEntries.firstOrNull()
-        val quantumAvgTimeDisplay = result.quantumEntries
-            .mapNotNull { it.avgTimeToFirstComment }
-            .takeIf { it.isNotEmpty() }
-            ?.let { Duration.ofMillis(it.map { d -> d.toMillis() }.average().toLong()) }
-            ?.let { formatDuration(it) } ?: "н/д"
+        val quantumAvgTimeDisplay = ReviewerMetrics.medianDuration(
+            result.quantumEntries.flatMap { it.stats.datedFirstComments.map { d -> d.duration } }
+        )?.let { formatDuration(it) } ?: "н/д"
 
         // Zones are cut relative to the median engagement score, computed separately for
         // the full period and the quantum period (each table ranks its own entries).
@@ -487,7 +484,7 @@ class GenerateReviewLeaderboardHtml {
                     <th class="sortable" data-sort-key="diversity" style="text-align:center;">Diversity</th>
                     <th class="sortable" data-sort-key="quality" style="text-align:center;">Качество</th>
                     <th class="sortable" data-sort-key="streak" style="text-align:center;">Streak</th>
-                    <th class="sortable" data-sort-key="time" style="text-align:center;">Время</th>
+                    <th class="sortable" data-sort-key="time" style="text-align:center;"><span data-tooltip="Медиана от открытия MR до первого комментария ревьюера (тред, одиночный коммент или ответ в чужом треде; аппрувы не считаются)">До 1-го коммента</span></th>
                     <th>Достижения</th>
                     <th class="sortable" data-sort-key="zone" style="text-align:center;">Зона</th>
                 </tr>
@@ -515,7 +512,7 @@ class GenerateReviewLeaderboardHtml {
             </div>
             <div class="summary-card">
                 <div class="summary-value">$avgTimeDisplay</div>
-                <div class="summary-label">Среднее время до первого коммента</div>
+                <div class="summary-label">Медиана времени до 1-го коммента</div>
             </div>
         </div>
     """
@@ -546,7 +543,7 @@ class GenerateReviewLeaderboardHtml {
             </div>
             <div class="summary-card">
                 <div class="summary-value">$avgTimeDisplay</div>
-                <div class="summary-label">Среднее время до первого коммента</div>
+                <div class="summary-label">Медиана времени до 1-го коммента</div>
             </div>
         </div>
     """
@@ -582,8 +579,8 @@ class GenerateReviewLeaderboardHtml {
             else -> "cool"
         }
 
-        val timeDisplay = entry.avgTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
-        val timeSortValue = entry.avgTimeToFirstComment?.toMillis() ?: Long.MAX_VALUE
+        val timeDisplay = entry.medianTimeToFirstComment?.let { formatDuration(it) } ?: "н/д"
+        val timeSortValue = entry.medianTimeToFirstComment?.toMillis() ?: Long.MAX_VALUE
         val qualityDisplay = if (entry.reviewQuality > 0) String.format(Locale.US, "%.1f", entry.reviewQuality) else "н/д"
         // reviewQuality is 0.0 exactly when there are no approves, which the cell renders as
         // "н/д". Sorting that as 0.0 would file it among real low values like 0.2, so it gets
@@ -698,14 +695,14 @@ class GenerateReviewLeaderboardHtml {
 
         // Медленные ревьюверы
         val slowReviewers = result.entries.filter {
-            it.avgTimeToFirstComment != null && it.avgTimeToFirstComment.toHours() > 24 && it.stats.approves > 0
+            it.medianTimeToFirstComment != null && it.medianTimeToFirstComment.toHours() > 24 && it.stats.approves > 0
         }
         if (slowReviewers.isNotEmpty()) {
             recommendations.add("""
                 <div class="recommendation-card">
                     <div class="recommendation-title">⏰ Время реакции</div>
                     <div class="recommendation-detail">
-                        ${slowReviewers.take(3).map { "${it.user.name} (${formatDuration(it.avgTimeToFirstComment!!)})" }.joinToString(", ")} имеют большое среднее время до первого коммента.
+                        ${slowReviewers.take(3).map { "${it.user.name} (${formatDuration(it.medianTimeToFirstComment!!)})" }.joinToString(", ")} имеют большую медиану времени до 1-го коммента.
                         Возможно, стоит настроить уведомления или выделить слоты для ревью.
                     </div>
                 </div>

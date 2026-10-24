@@ -178,6 +178,7 @@ class GetReviewLeaderboard(
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
                                 builder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
+                                offerFirstCommentCandidate(builder, result, noteDateTime)
                             }
                         }
                     }
@@ -227,15 +228,11 @@ class GetReviewLeaderboard(
                                         noteBuilder.dailyActivity[noteDate] =
                                             noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
                                         noteBuilder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
+                                        // Offered to EVERY note author (replies in someone else's
+                                        // thread included) - exactly the "any comment counts"
+                                        // semantics of the metric.
+                                        offerFirstCommentCandidate(noteBuilder, result, noteDateTime)
                                     }
-                                }
-                            }
-
-                            // Track time to first comment for thread author
-                            if (firstNote.author.id == threadAuthorId) {
-                                val timeToComment = Duration.between(result.mrCreatedAt, threadDateTime)
-                                if (!timeToComment.isNegative) {
-                                    builder.firstCommentTimes.add(timeToComment)
                                 }
                             }
                         }
@@ -364,6 +361,23 @@ class GetReviewLeaderboard(
         )
     }
 
+    /**
+     * Offers one note as a "time to first comment" candidate for its author: any non-system
+     * comment counts (thread start, individual note, reply in someone else's thread), the
+     * builder keeps the minimum per MR. Approvals are not notes and never reach this point.
+     */
+    private fun offerFirstCommentCandidate(
+        builder: ReviewerStatsBuilder,
+        result: MrProcessingResult,
+        noteDateTime: LocalDateTime?
+    ) {
+        if (noteDateTime == null) return
+        val duration = Duration.between(result.mrCreatedAt, noteDateTime)
+        if (!duration.isNegative) {
+            builder.firstComments.offer(result.mrIid, noteDateTime.toLocalDate(), duration)
+        }
+    }
+
     private fun buildLeaderboardEntry(
         user: User,
         builder: ReviewerStatsBuilder,
@@ -381,7 +395,7 @@ class GetReviewLeaderboard(
             mrIdsWithActivity = builder.mrIdsWithActivity.toSet(),
             authorIdsReviewed = builder.authorIdsReviewed.toSet(),
             dailyActivity = builder.dailyActivity.toMap(),
-            firstCommentTimes = builder.firstCommentTimes.toList(),
+            datedFirstComments = builder.firstComments.toList(),
             lateNightActivityCount = builder.datedLateNightActivity.size,
             totalMrEngagementHours = sumMrEngagementHours(builder.datedMrActivitySpan),
             datedApproves = builder.datedApproves.toList(),
@@ -414,9 +428,9 @@ class GetReviewLeaderboard(
         val reviewQuality = if (stats.approves > 0) {
             stats.threads.toDouble() / stats.approves
         } else 0.0
-        val avgTimeToFirstComment = if (stats.firstCommentTimes.isNotEmpty()) {
-            Duration.ofMillis(stats.firstCommentTimes.map { it.toMillis() }.average().toLong())
-        } else null
+        val medianTimeToFirstComment = ReviewerMetrics.medianDuration(
+            stats.datedFirstComments.map { it.duration }
+        )
 
         val currentStreak = StreakCalculator.calculateCurrentStreak(stats.dailyActivity, periodEnd)
         val maxStreak = StreakCalculator.calculateMaxStreak(stats.dailyActivity)
@@ -451,8 +465,8 @@ class GetReviewLeaderboard(
         }
 
         // Speedy Reviewer - lower is better (inverted threshold check)
-        if (avgTimeToFirstComment != null) {
-            val hours = avgTimeToFirstComment.toHours() + avgTimeToFirstComment.toMinutesPart() / 60.0
+        if (medianTimeToFirstComment != null) {
+            val hours = medianTimeToFirstComment.toHours() + medianTimeToFirstComment.toMinutesPart() / 60.0
             val speedyLevel = Badge.findLevelInverse(Badge.SPEEDY_REVIEWER, hours)
             if (speedyLevel != null) {
                 badges.add(BadgeWithLevel(Badge.SPEEDY_REVIEWER, speedyLevel, hours))
@@ -560,7 +574,7 @@ class GetReviewLeaderboard(
             mrCoverage = mrCoverage,
             authorDiversity = authorDiversity,
             reviewQuality = reviewQuality,
-            avgTimeToFirstComment = avgTimeToFirstComment,
+            medianTimeToFirstComment = medianTimeToFirstComment,
             streak = currentStreak,
             maxStreak = maxStreak,
             badges = badges.sortedByDescending { it.level.level },
@@ -601,6 +615,8 @@ class GetReviewLeaderboard(
                     .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
                 val quantumMrActivitySpan = entry.stats.datedMrActivitySpan
                     .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
+                val quantumFirstComments = entry.stats.datedFirstComments
+                    .filter { isInDateRange(it.date, quantumStart, quantumEnd) }
 
                 // Create new stats for quantum period
                 val quantumStats = ReviewerStats(
@@ -612,7 +628,7 @@ class GetReviewLeaderboard(
                     mrIdsWithActivity = quantumMrIds,
                     authorIdsReviewed = quantumAuthorIds,
                     dailyActivity = quantumActivity,
-                    firstCommentTimes = entry.stats.firstCommentTimes, // Keep original times
+                    datedFirstComments = quantumFirstComments,
                     lateNightActivityCount = quantumLateNightActivity.size,
                     totalMrEngagementHours = sumMrEngagementHours(quantumMrActivitySpan),
                     datedApproves = entry.stats.datedApproves.filter { isInDateRange(it.date, quantumStart, quantumEnd) },
@@ -714,7 +730,8 @@ class GetReviewLeaderboard(
         val mrIdsWithActivity: MutableSet<Long> = mutableSetOf()
         val authorIdsReviewed: MutableSet<Long> = mutableSetOf()
         val dailyActivity: MutableMap<LocalDate, Int> = mutableMapOf()
-        val firstCommentTimes: MutableList<Duration> = mutableListOf()
+        // Per-MR minimum "time to first comment", see ReviewerMetrics.FirstCommentsByMr.
+        val firstComments: ReviewerMetrics.FirstCommentsByMr = ReviewerMetrics.FirstCommentsByMr()
         // Dated tracking for quantum calculations
         val datedApproves: MutableList<DatedActivity> = mutableListOf()
         val datedThreads: MutableList<DatedActivity> = mutableListOf()
