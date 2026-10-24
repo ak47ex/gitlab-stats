@@ -45,12 +45,10 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 ```json
 [
   {
-    "name": "Monthly Report",
+    "name": "Team Report",
     "action": "generate_user_stats_report",
     "project": "my-project",
-    "from_date": "2024-03-01",
-    "to_date": "2024-03-31",
-    "output": "march-report"
+    "output": "team-report"
   },
   {
     "name": "Reviewers Stats",
@@ -72,8 +70,6 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 {
   "action": "generate_user_stats_report",
   "project": "project-name" | 123,
-  "from_date": "2024-03-01",
-  "to_date": "2024-03-31",
   "output": "report-filename",
   "exclude_users": ["bot-username", "service-account"]
 }
@@ -81,21 +77,20 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 
 **Параметры:**
 - `project` — имя или ID проекта (обязательно)
-- `from_date`, `to_date` — период в формате ISO (опционально)
+- `from_date`, `to_date` — опциональное окно для ретро-отчёта (тогда страница содержит единственную вкладку с этим периодом); без них отчёт строится по шести интервалам
 - `output` — имя файла без расширения (по умолчанию `user-stats-report`)
 - `exclude_users` — список username для исключения (боты, сервисные аккаунты)
 
+**Интервалы внутри страницы:** неделя / месяц (дефолт) / квартал / полугодие / отчётное полугодие (календарные H1/H2) / всё время. CSV-сводка пишется для дефолтного интервала «Месяц», JSON-артефакт (`reports/<output>.json`) содержит данные по каждому интервалу.
+
 ### generate_review_leaderboard
 
-Мотивационный лидерборд по код-ревью с MMORPG-стилем бейджей. Генерирует HTML отчёт с двумя вкладками (весь период / текущий квант) и CSV сводку.
+Мотивационный лидерборд по код-ревью с MMORPG-стилем бейджей. Генерирует HTML отчёт с вкладками-интервалами и CSV сводку.
 
 ```json
 {
   "action": "generate_review_leaderboard",
   "project": "project-name" | 123,
-  "from_date": "2024-07-01",
-  "to_date": "2024-12-31",
-  "period": "week",
   "output": "review-leaderboard",
   "exclude_users": ["bot-username"]
 }
@@ -103,10 +98,11 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 
 **Параметры:**
 - `project` — имя или ID проекта (обязательно)
-- `from_date`, `to_date` — период в формате ISO
-- `period` — квант для текущего периода: `day`, `week`, `two-weeks`, `month` (по умолчанию `week`)
+- `from_date`, `to_date` — опциональные границы сбора данных (для ретро-отчётов); без них данные собираются «за всё время»
 - `output` — имя файла без расширения
 - `exclude_users` — список username для исключения
+
+**Интервалы внутри страницы:** неделя / месяц (дефолт) / квартал / полугодие / отчётное полугодие (календарные H1/H2) / всё время. Прежний параметр `period` удалён: вкладки «Неделя»/«Месяц» воспроизводят кванты WEEK/MONTH. CSV пишется для дефолтного интервала «Месяц».
 
 **Метрики:**
 | Метрика | Описание |
@@ -116,13 +112,15 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 | **Author Diversity** | Процент уникальных авторов, которых ревьювили |
 | **Review Quality** | Тредов на один аппрув |
 | **Streak** | Дней подряд с активностью (выходные не прерывают) |
+| **До 1-го коммента** | Медиана от открытия MR до первого комментария ревьюера (тред, одиночный коммент или ответ в чужом треде) |
+| **Резолв своих тредов** | Медиана от последнего чужого комментария в треде до резолва (только треды, зарезолвленные самим автором) |
 
 **Бейджи (17 типов, 5 уровней каждый):**
 - 🛡️ **Страж качества** — тредов на аппрув
 - 🔍 **Охотник за MR** — MR Coverage
 - 🤝 **Командный игрок** — Author Diversity
 - 🔥 **Streak мастер** — дней подряд
-- ⚡ **Скоростной ревьювер** — время до первого коммента
+- ⚡ **Скоростной ревьювер** — медиана времени до первого коммента
 - 📚 **Наставник** — развёрнутые комментарии (≥150 символов)
 - ✅ **Машина аппрувов** — количество аппрувов
 - 💬 **Инициатор дискуссий** — количество тредов
@@ -138,7 +136,28 @@ java -jar build/libs/gitlab-stats-1.0-SNAPSHOT.jar \
 
 **Выходные файлы:**
 - `reports/<output>.html` — интерактивный HTML отчёт
-- `summary/<date> <output>.csv` — CSV сводка
+- `summary/<date> <output>.csv` — CSV сводка (дефолтный интервал «Месяц»)
+
+### generate_gamification_report
+
+Отчёт-игра: XP, уровни, классы разработчиков, квесты и командные достижения.
+
+```json
+{
+  "action": "generate_gamification_report",
+  "project": "project-name" | 123,
+  "output": "gamification-report",
+  "exclude_users": ["bot-username"],
+  "generate_profiles": true
+}
+```
+
+**Параметры:**
+- `project` — имя или ID проекта (обязательно)
+- `from_date`, `to_date` — опциональное окно для ретро-отчёта (единственная вкладка); без них шесть стандартных интервалов (как у лидерборда)
+- `output` — имя файла без расширения
+- `exclude_users` — список username для исключения
+- `generate_profiles` — генерировать персональные страницы игроков (только для дефолтного интервала «Месяц»), по умолчанию false
 
 ### build_site
 

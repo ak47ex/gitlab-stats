@@ -75,9 +75,9 @@ HTML собирается строковой интерполяцией в ге�
 
 | Файл | Что внутри |
 |------|------------|
-| `usecase/html/HtmlEscaping.kt` | `escapeHtml`, `escapeJs` — единственные реализации в проекте |
-| `usecase/html/ReportStyles.kt` | общие CSS-блоки, палитра через CSS-переменные (`rootPalette`), `avatarImgCss` |
-| `usecase/html/ReportScripts.kt` | общий JS (обработчик тултипов) |
+| `usecase/html/HtmlEscaping.kt` | `escapeHtml`, `escapeJsonForInlineScript` — единственные реализации в проекте |
+| `usecase/html/ReportStyles.kt` | общие CSS-блоки, палитра через CSS-переменные (`rootPalette`), `avatarImgCss`, вкладки `TABS_CSS` |
+| `usecase/html/ReportScripts.kt` | общий JS (тултипы, сортировка, поиск, вкладки интервалов `INTERVAL_TABS_JS`) |
 | `usecase/html/AvatarHtml.kt` | загрузка аватарки и инлайн в base64, фолбэк на инициалы |
 | `usecase/html/HtmlFormatting.kt` | форматирование значений для вывода |
 
@@ -86,7 +86,7 @@ HTML собирается строковой интерполяцией в ге�
 рисуется своим SVG (примеры: `generateRoseChart`, `generateCalendar` в
 `GenerateUserStatsHtml.kt`), JS пишется инлайн, картинки вшиваются в base64.
 
-**Не заводить локальные копии** `escapeHtml`/`escapeJs` в генераторах — брать из
+**Не заводить локальные копии** `escapeHtml`/`escapeJsonForInlineScript` в генераторах — брать из
 `HtmlEscaping.kt`. Экранирование обязательно для любых данных из GitLab: имена, названия
 проектов, тексты комментариев подконтрольны сотрудникам.
 
@@ -139,8 +139,11 @@ Main.kt
 }
 ```
 **Параметры:**
+- `from_date`/`to_date` — опциональные границы окна (для ретро-отчётов; тогда страница содержит единственную вкладку с этим окном). Без них данные собираются по шести стандартным интервалам
 - `zone_names` — метки зон от лучшей к худшей, число элементов задаёт максимум зон
 - `zone_multipliers` — границы зон в долях медианного score команды, от лучшей к худшей (по умолчанию [2.0, 1.3, 0.6]: 2× медианы и выше — первая зона, 1.3× — вторая, 0.6× — третья, ниже — последняя)
+
+**Интервалы внутри страницы:** неделя / месяц (дефолт) / квартал / полугодие / отчётное полугодие (календарные H1/H2) / всё время — как у лидерборда (см. `model/ReportIntervals.kt`). Данные собираются отдельным вызовом GetFullUserStats на каждое окно. CSV пишется для дефолтного интервала «Месяц», JSON-артефакт keyed по интервалам: `{ "week": {userId: dto}, ... }`.
 
 #### generate_review_leaderboard
 Мотивационный лидерборд по код-ревью с MMORPG-стилем бейджей (17 типов, 5 уровней каждый).
@@ -169,6 +172,25 @@ Main.kt
 - `usecase/GenerateReviewLeaderboardHtml.kt` — генерация HTML
 - `util/StreakCalculator.kt` — расчёт streak с учётом выходных
 - `util/ZoneClassifier.kt` — классификация по зонам относительно медианы команды
+
+#### generate_gamification_report
+Отчёт-игра: XP, уровни, классы разработчиков, квесты и командные достижения.
+```json
+{
+  "action": "generate_gamification_report",
+  "project": "project-name" | 123,
+  "from_date": "2024-07-01",
+  "to_date": "2024-12-31",
+  "output": "gamification-report",
+  "exclude_users": ["bot-username"],
+  "generate_profiles": true
+}
+```
+**Параметры:**
+- `from_date`/`to_date` — опциональные границы окна (ретро-отчёт = единственная вкладка); без них шесть стандартных интервалов
+- `generate_profiles` — персональные страницы игроков (только для дефолтного интервала «Месяц»), по умолчанию false
+
+Ключевые файлы: `usecase/GenerateGamificationReport.kt`, `usecase/CalculateQuests.kt`, `usecase/CalculateTeamAchievements.kt`, `usecase/CalculateDeveloperXP.kt`.
 
 #### collect_comments_action
 Статистика комментариев к MR.
