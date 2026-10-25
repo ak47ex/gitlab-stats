@@ -6,6 +6,7 @@ import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeJsonForInlineScript
+import com.suenara.gitlabstats.usecase.html.IntervalTabData
 import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
@@ -60,10 +61,12 @@ class GenerateUserStatsHtml {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
         // Default active tab: the "month" window (retro reports carry a single CUSTOM one).
-        val defaultWindow = ReportIntervals.defaultWindow(statsByInterval.map { it.first })
+        val defaultEntry = ReportIntervals.defaultSlice(statsByInterval) { it.first }
+        val defaultWindow = defaultEntry.first
+        val windows = statsByInterval.map { it.first }
 
         val tabsHtml = IntervalTabsHtml.generateIntervalTabs(
-            windows = statsByInterval.map { it.first },
+            windows = windows,
             defaultId = defaultWindow.interval.id
         )
 
@@ -77,7 +80,7 @@ class GenerateUserStatsHtml {
             val avgStats = calculateAverageUser(stats)
             val maxActivity = stats.maxOfOrNull { it.dailyActivity.values.maxOrNull() ?: 0 } ?: 1
             val maxScore = stats.maxOfOrNull { it.score }.takeIf { it != null && it > 0 } ?: 1L
-            val hiddenStyle = if (window === defaultWindow) "" else """ style="display:none;""""
+            val hiddenStyle = if (window == defaultWindow) "" else """ style="display:none;""""
             """
             <div class="stats-grid" data-interval="${window.interval.id}"$hiddenStyle>
                 ${generateUserCard(0, avgStats, window.start, window.end, maxActivity, maxScore, dateFormatter, isAverage = true)}
@@ -91,10 +94,16 @@ class GenerateUserStatsHtml {
         fun subtitleFor(window: IntervalWindow, stats: Collection<GetFullUserStats.UserFullStats>): String =
             "${displayFormatter.format(window.start)} — ${displayFormatter.format(window.end)} • ${stats.size} разработчиков"
 
-        val defaultStats = statsByInterval.first { it.first === defaultWindow }.second
-        val intervalDataJs = statsByInterval.joinToString(",\n") { (window, stats) ->
-            """"${window.interval.id}": { text: { subtitle: "${subtitleFor(window, stats)}" } }"""
-        }
+        val defaultStats = defaultEntry.second
+        // Serialized via the shared builder (IntervalTabsHtml.intervalDataJs) - see its
+        // doc comment for why a hand-built JS object literal is not allowed.
+        val intervalDataJs = IntervalTabsHtml.intervalDataJs(
+            statsByInterval.associate { (window, stats) ->
+                window.interval.id to IntervalTabData(
+                    text = mapOf("subtitle" to subtitleFor(window, stats))
+                )
+            }
+        )
 
         return """
 <!DOCTYPE html>
@@ -399,9 +408,7 @@ class GenerateUserStatsHtml {
     </div>
 
     <script>
-        const intervalData = {
-            $intervalDataJs
-        };
+        const intervalData = $intervalDataJs;
 
         // Stats per interval, keyed userId -> dto; the comparison panel reads the
         // ACTIVE interval's map (activeStats), so compared users always come from the
@@ -411,6 +418,7 @@ class GenerateUserStatsHtml {
         let selectedUsers = new Set();
 
         ${ReportScripts.ESCAPE_HTML_JS}
+        ${ReportScripts.AVATAR_FALLBACK_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
         ${ReportScripts.INTERVAL_TABS_JS}
 

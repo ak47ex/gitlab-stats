@@ -27,17 +27,16 @@ import kotlinx.serialization.json.*
  *   "generate_profiles": true  // optional, default false: also write a standalone page per player
  * }
  *
- * from_date/to_date semantics: omitting both dates yields the standard in-page interval
- * tabs (week / month / quarter / half-year / report half-year / all time, default "month").
- * Giving at least one date switches the report to retro mode: the page contains a single
- * custom tab covering exactly the requested window; an omitted boundary stays open
- * (from ReportInterval.ALL_TIME_START, i.e. 2000-01-01, or until today). A lone
- * from_date or to_date is honoured the same way as the pair.
+ * from_date/to_date semantics: see ReportIntervals.windowsFor - no dates yields the
+ * standard in-page interval tabs (default "month"); any declared date switches the
+ * report to a single retro interval (its tab row is not rendered, the window is shown
+ * in the subtitle; an omitted boundary stays open).
  *
  * Output:
  * - HTML report in reports/$output.html
  * - with generate_profiles: player pages in reports/$output-profile-<username>.html
- *   (only for the default interval; profile pages are not registered in ReportRegistry)
+ *   (only for the default interval - for a retro report that is the retro window;
+ *   profile pages are not registered in ReportRegistry)
  */
 class GenerateGamificationReportAction(
     private val useCaseFactory: UseCaseFactory
@@ -126,7 +125,7 @@ class GenerateGamificationReportAction(
 
         // Default interval: "month" (the page's default tab); retro reports have a
         // single custom window which is then the default.
-        val defaultSlice = slices.first { it.window === ReportIntervals.defaultWindow(windows) }
+        val defaultSlice = ReportIntervals.defaultSlice(slices) { it.window }
 
         // Report is registered but player profile pages are not (see
         // GenerateGamificationReport.generateProfilePage doc comment): they are linked directly

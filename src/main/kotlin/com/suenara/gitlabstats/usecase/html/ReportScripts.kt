@@ -227,6 +227,25 @@ object ReportScripts {
     """
 
     /**
+     * Avatar fallback for images produced by
+     * [com.suenara.gitlabstats.usecase.html.AvatarHtml]: when an inlined base64 avatar
+     * fails to render, replaces it with the initials kept in `data-fallback`. The value
+     * is assigned via textContent, so it is never parsed as markup or JS - the initials
+     * come from a GitLab display name and must stay inert. Uses the capture phase
+     * because `error` events do not bubble.
+     */
+    const val AVATAR_FALLBACK_JS = """
+        // Avatar fallback
+        document.addEventListener('error', e => {
+            const img = e.target;
+            if (img instanceof HTMLImageElement && img.dataset.fallback !== undefined) {
+                const parent = img.parentElement;
+                if (parent) parent.textContent = img.dataset.fallback;
+            }
+        }, true);
+    """
+
+    /**
      * Toggle wiring for the cross-report navigation dropdown injected by
      * [com.suenara.gitlabstats.usecase.InjectReportNavigation] (`.report-nav`, see
      * [ReportStyles.REPORT_NAV_CSS]). Opens/closes on click, closes on outside click and

@@ -290,10 +290,11 @@ class GetReviewLeaderboard(
         // the master entries as-is - the master data is already bounded to the requested
         // window, so wider tabs would relabel that same data as "all time" etc.
         val sliceWindows = ReportIntervals.windowsFor(fromDate, toDate)
-        val slices = if (sliceWindows.singleOrNull()?.interval == ReportInterval.CUSTOM) {
+        val customWindow = sliceWindows.singleOrNull()?.takeIf { it.interval == ReportInterval.CUSTOM }
+        val slices = if (customWindow != null) {
             listOf(
                 LeaderboardSlice(
-                    window = sliceWindows.first(),
+                    window = customWindow,
                     entries = positionedEntries,
                     mrCount = totalMrCount,
                     authorCount = totalAuthorCount

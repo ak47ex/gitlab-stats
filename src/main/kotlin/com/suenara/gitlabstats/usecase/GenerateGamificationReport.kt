@@ -9,6 +9,7 @@ import com.suenara.gitlabstats.model.UserQuest
 import com.suenara.gitlabstats.model.UserQuestStatus
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
+import com.suenara.gitlabstats.usecase.html.IntervalTabData
 import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
@@ -53,7 +54,7 @@ class GenerateGamificationReport {
         }
 
         // Default interval: "month" (retro reports carry a single CUSTOM window).
-        val defaultSlice = slices.first { it.window === ReportIntervals.defaultWindow(slices.map { it.window }) }
+        val defaultSlice = ReportIntervals.defaultSlice(slices) { it.window }
 
         val html = generateHtml(fileName, title, slices, xpsBySlice, defaultSlice, generateProfiles)
         val file = File("reports/$fileName.html")
@@ -150,9 +151,15 @@ class GenerateGamificationReport {
             """
         }
 
-        val intervalDataJs = slices.joinToString(",\n") { slice ->
-            """"${slice.window.interval.id}": { text: { subtitle: "${subtitleFor(slice)}" } }"""
-        }
+        // Serialized via the shared builder (IntervalTabsHtml.intervalDataJs) - see its
+        // doc comment for why a hand-built JS object literal is not allowed.
+        val intervalDataJs = IntervalTabsHtml.intervalDataJs(
+            slices.associate { slice ->
+                slice.window.interval.id to IntervalTabData(
+                    text = mapOf("subtitle" to subtitleFor(slice))
+                )
+            }
+        )
 
         return """
 <!DOCTYPE html>
@@ -429,11 +436,10 @@ class GenerateGamificationReport {
     $sliceSections
 
     <script>
-        const intervalData = {
-            $intervalDataJs
-        };
+        const intervalData = $intervalDataJs;
 
         ${ReportScripts.INTERVAL_TABS_JS}
+        ${ReportScripts.AVATAR_FALLBACK_JS}
     </script>
 </body>
 </html>
@@ -839,6 +845,7 @@ class GenerateGamificationReport {
     </div>
 
     <script>
+        ${ReportScripts.AVATAR_FALLBACK_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
     </script>
 </body>

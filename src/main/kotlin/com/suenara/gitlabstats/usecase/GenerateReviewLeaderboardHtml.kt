@@ -1,6 +1,5 @@
 package com.suenara.gitlabstats.usecase
 
-import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.model.Badge
 import com.suenara.gitlabstats.model.BadgeWithLevel
 import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
@@ -8,14 +7,12 @@ import com.suenara.gitlabstats.model.ReviewLeaderboardResult
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml
-import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeJsonForInlineScript
 import com.suenara.gitlabstats.usecase.html.HtmlFormatting.formatDuration
+import com.suenara.gitlabstats.usecase.html.IntervalTabData
 import com.suenara.gitlabstats.usecase.html.IntervalTabsHtml
 import com.suenara.gitlabstats.usecase.html.ReportScripts
 import com.suenara.gitlabstats.usecase.html.ReportStyles
 import com.suenara.gitlabstats.util.ZoneClassifier
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -27,18 +24,8 @@ import java.util.*
  */
 class GenerateReviewLeaderboardHtml {
 
-    private val json = JsonFactory()
-
-    /**
-     * Per-interval payload for the shared interval-switching script
-     * (see [ReportScripts.INTERVAL_TABS_JS]): `text` values are assigned via
-     * textContent, `html` values (pre-rendered page markup) via innerHTML.
-     */
-    @Serializable
-    private data class IntervalTabData(
-        val text: Map<String, String>,
-        val html: Map<String, String>
-    )
+    /** Pre-rendered summary/recommendations markup of one interval slice. */
+    private data class SliceMarkup(val summary: String, val recommendations: String)
 
     suspend operator fun invoke(
         fileName: String,
@@ -62,12 +49,12 @@ class GenerateReviewLeaderboardHtml {
         val displayFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
         // Default active tab: the "month" window (retro reports carry a single CUSTOM one).
-        val defaultWindow = ReportIntervals.defaultWindow(result.slices.map { it.window })
-        val defaultSlice = result.slices.first { it.window === defaultWindow }
-        val defaultId = defaultWindow.interval.id
+        val windows = result.slices.map { it.window }
+        val defaultSlice = ReportIntervals.defaultSlice(result.slices) { it.window }
+        val defaultId = defaultSlice.window.interval.id
 
         val tabsHtml = IntervalTabsHtml.generateIntervalTabs(
-            windows = result.slices.map { it.window },
+            windows = windows,
             defaultId = defaultId,
             showIfSingle = true
         )
@@ -99,17 +86,15 @@ class GenerateReviewLeaderboardHtml {
         // Summary/recommendations markup per slice, computed ONCE - the default slice's
         // markup is reused for the static body below instead of being regenerated.
         val sliceMarkup = result.slices.associate { slice ->
-            slice.window.interval.id to Pair(
-                generateSummarySection(slice.entries),
-                generateRecommendationsSection(slice.entries)
+            slice.window.interval.id to SliceMarkup(
+                summary = generateSummarySection(slice.entries),
+                recommendations = generateRecommendationsSection(slice.entries)
             )
         }
 
         // Per-slice payload for the shared interval-switching script, serialized as JSON
-        // and escaped for an inline <script>. The html values are page markup containing
-        // GitLab-controlled user names: putting them into a JS template literal would let
-        // a backtick or ${ in a display name break out of the string (escapeHtml does
-        // not cover those characters), so the JSON path is mandatory here.
+        // via IntervalTabsHtml.intervalDataJs - see its doc comment for why a hand-built
+        // JS object literal is not allowed here.
         val intervalData = result.slices.associate { slice ->
             slice.window.interval.id to IntervalTabData(
                 text = mapOf(
@@ -119,12 +104,12 @@ class GenerateReviewLeaderboardHtml {
                     "reviewerCount" to slice.entries.size.toString()
                 ),
                 html = mapOf(
-                    "summary" to sliceMarkup.getValue(slice.window.interval.id).first,
-                    "recommendations" to sliceMarkup.getValue(slice.window.interval.id).second
+                    "summary" to sliceMarkup.getValue(slice.window.interval.id).summary,
+                    "recommendations" to sliceMarkup.getValue(slice.window.interval.id).recommendations
                 )
             )
         }
-        val intervalDataJs = escapeJsonForInlineScript(json.encodeToString(intervalData))
+        val intervalDataJs = IntervalTabsHtml.intervalDataJs(intervalData)
 
         return """
 <!DOCTYPE html>
@@ -401,7 +386,7 @@ class GenerateReviewLeaderboardHtml {
     </div>
 
     <div class="summary-section" id="summary-section" data-interval-html="summary">
-        ${sliceMarkup.getValue(defaultId).first}
+        ${sliceMarkup.getValue(defaultId).summary}
     </div>
 
     <div class="search-container">
@@ -418,13 +403,14 @@ class GenerateReviewLeaderboardHtml {
     $sliceContainers
 
     <div class="recommendations-section" id="recommendations" data-interval-html="recommendations">
-        ${sliceMarkup.getValue(defaultId).second}
+        ${sliceMarkup.getValue(defaultId).recommendations}
     </div>
 
     <script>
         const intervalData = $intervalDataJs;
 
         ${ReportScripts.INTERVAL_TABS_JS}
+        ${ReportScripts.AVATAR_FALLBACK_JS}
         ${ReportScripts.TOOLTIP_HANDLER_JS}
         ${ReportScripts.SORTABLE_TABLE_JS}
         ${ReportScripts.SEARCH_FILTER_JS}

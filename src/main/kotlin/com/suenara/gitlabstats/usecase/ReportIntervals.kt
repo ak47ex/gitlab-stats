@@ -47,6 +47,17 @@ object ReportIntervals {
         windows.firstOrNull { it.interval == ReportInterval.MONTH } ?: windows.first()
 
     /**
+     * The default (initially active) item of a slice list - the one whose window is
+     * [defaultWindow] of the list. Windows are compared structurally (`==`) on purpose:
+     * a data class with an enum field cannot have two different windows compare equal,
+     * while identity is not part of the defaultWindow contract.
+     */
+    fun <T> defaultSlice(slices: List<T>, windowOf: (T) -> IntervalWindow): T {
+        val window = defaultWindow(slices.map(windowOf))
+        return slices.first { windowOf(it) == window }
+    }
+
+    /**
      * Windows for a report declaration: ANY explicitly declared date bound ([fromDate]
      * or [toDate]) means a retro report with a single CUSTOM window covering exactly
      * the requested range. A missing bound stays open: start falls back to the

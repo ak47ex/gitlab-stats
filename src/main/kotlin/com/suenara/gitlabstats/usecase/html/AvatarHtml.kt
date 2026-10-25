@@ -25,8 +25,12 @@ object AvatarHtml {
 
     /** Returns an `<img>` tag with the avatar inlined as base64, or [initials] on failure. */
     fun generateAvatarHtml(avatarUrl: String?, initials: String): String {
+        // Initials are the first letters of a GitLab display name - user-controlled data
+        // that lands in HTML attributes and (on fallback) in element text, so they are
+        // escaped before any use; the callers pass the raw value.
+        val safeInitials = HtmlEscaping.escapeHtml(initials)
         if (avatarUrl.isNullOrBlank() || avatarUrl == "null") {
-            return initials
+            return safeInitials
         }
 
         return try {
@@ -41,12 +45,16 @@ object AvatarHtml {
             if (response.statusCode() == 200 && response.body().isNotEmpty()) {
                 val base64 = Base64.getEncoder().encodeToString(response.body())
                 val mimeType = detectMimeType(response.body())
-                """<img src="data:$mimeType;base64,$base64" alt="$initials" onerror="this.parentElement.innerText='$initials'"/>"""
+                // The fallback goes through data-fallback + the shared handler (see
+                // ReportScripts.AVATAR_FALLBACK_JS) instead of an inline onerror: an
+                // inline JS string would need double-context escaping (JS inside an
+                // HTML attribute), which is exactly what once broke here (former td-006).
+                """<img src="data:$mimeType;base64,$base64" alt="$safeInitials" data-fallback="$safeInitials"/>"""
             } else {
-                initials
+                safeInitials
             }
         } catch (e: Exception) {
-            initials
+            safeInitials
         }
     }
 

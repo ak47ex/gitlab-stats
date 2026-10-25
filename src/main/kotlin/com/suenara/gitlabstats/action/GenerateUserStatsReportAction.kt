@@ -30,12 +30,10 @@ import kotlinx.serialization.json.*
  *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
  *
- * from_date/to_date semantics: omitting both dates yields the standard in-page interval
- * tabs (week / month / quarter / half-year / report half-year / all time, default "month").
- * Giving at least one date switches the report to retro mode: the page contains a single
- * custom tab covering exactly the requested window; an omitted boundary stays open
- * (from ReportInterval.ALL_TIME_START, i.e. 2000-01-01, or until today). A lone
- * from_date or to_date is honoured the same way as the pair.
+ * from_date/to_date semantics: see ReportIntervals.windowsFor - no dates yields the
+ * standard in-page interval tabs (default "month"); any declared date switches the
+ * report to a single retro interval (its tab row is not rendered, the window is shown
+ * in the subtitle; an omitted boundary stays open).
  *
  * Output:
  * - HTML report in reports/$output.html
@@ -137,8 +135,7 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
 
         // Default interval: "month" (the page's default tab); retro reports have a
         // single custom window which is then the default.
-        val defaultWindow = ReportIntervals.defaultWindow(windows)
-        val defaultEntry = statsByInterval.first { it.first === defaultWindow }
+        val defaultEntry = ReportIntervals.defaultSlice(statsByInterval) { it.first }
 
         // CSV summary mirrors the default interval
         useCaseFactory.writeFullStatsToFile(output, defaultEntry.second, zoneNames = zoneNames, zoneMultipliers = zoneMultipliers)

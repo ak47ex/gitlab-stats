@@ -131,8 +131,12 @@ class AggregateCrossTeamStats(
         // Aggregate by reviewer
         val reviewerStats = mutableMapOf<Long, ReviewerStatsBuilder>()
 
+        // Results come from these very MRs, so the check is purely defensive - but it
+        // must not be a find-per-result (O(n^2)); a set gives O(1) and no unused local
+        // (same shape as GetReviewLeaderboard).
+        val mergeRequestIids = mergeRequests.mapTo(mutableSetOf()) { it.iid }
         results.forEach { result ->
-            val mr = mergeRequests.find { it.iid == result.mrIid } ?: return@forEach
+            if (result.mrIid !in mergeRequestIids) return@forEach
 
             // Process discussions
             result.discussions.forEach { discussion ->
@@ -151,10 +155,12 @@ class AggregateCrossTeamStats(
                                 if (note.body.length >= 150) builder.detailedComments++
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                // First-comment candidates are gated by the note date,
-                                // symmetrically to GetReviewLeaderboard: without this a
-                                // retro report (to_date in the past) would pick up notes
-                                // written after to_date on MRs of the period.
+                                // ONLY the first-comment candidates are gated by the
+                                // note date: without this a retro report (to_date in the
+                                // past) would pick up notes written after to_date on MRs
+                                // of the period. Unlike GetReviewLeaderboard, the activity
+                                // counters above count every note of the period's MRs -
+                                // see td-024 before changing that.
                                 if (isInDateRange(noteDate, periodStart, periodEnd)) {
                                     ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                                 }
@@ -200,8 +206,9 @@ class AggregateCrossTeamStats(
                                 noteBuilder.dailyActivity[noteDate] =
                                     noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
                                 // Offered to EVERY note author (replies in foreign threads
-                                // included), gated by the note date - same insertion point
-                                // and guards as in GetReviewLeaderboard.
+                                // included). Only the candidate is date-gated; the activity
+                                // counters above count every note of the period's MRs -
+                                // see td-024 before changing that.
                                 if (isInDateRange(noteDate, periodStart, periodEnd)) {
                                     ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                                 }

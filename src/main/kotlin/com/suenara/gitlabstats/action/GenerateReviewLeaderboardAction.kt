@@ -26,13 +26,17 @@ import kotlinx.serialization.json.*
  *   "zone_multipliers": [2.0, 1.3, 0.6] // optional, zone cut points as multiples of the team median score
  * }
  *
- * The page always contains interval tabs (week / month / quarter / half-year / report
- * half-year / all time) computed from the collected data; the former "period" parameter
- * is gone (the "week"/"month" tabs reproduce the former WEEK/MONTH quanta).
+ * The page contains interval tabs (week / month / quarter / half-year / report
+ * half-year / all time, default "month") computed from the collected data; the former
+ * "period" parameter is gone (the "week"/"month" tabs reproduce the former WEEK/MONTH
+ * quanta). Retro mode: when from_date/to_date is declared (either one is enough, the
+ * other boundary stays open - see ReportIntervals.windowsFor), the page shows a single
+ * "custom" tab with the requested window, and the CSV summary and the registry
+ * dateRange cover that retro window.
  *
  * Output:
  * - HTML report in reports/$output.html
- * - CSV summary in summary/$date $output.csv (default "month" interval)
+ * - CSV summary in summary/$date $output.csv (default "month" interval, or the retro window)
  */
 class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory) : ReportGeneratingAction {
     override val name: String = "generate_review_leaderboard"
@@ -96,9 +100,7 @@ class GenerateReviewLeaderboardAction(private val useCaseFactory: UseCaseFactory
         // Generate CSV summary from the default interval slice ("month" tab of the
         // page; a retro report's single CUSTOM slice is then the default, so the CSV
         // covers the whole requested range).
-        val defaultSlice = result.slices.first {
-            it.window === ReportIntervals.defaultWindow(result.slices.map { it.window })
-        }
+        val defaultSlice = ReportIntervals.defaultSlice(result.slices) { it.window }
         useCaseFactory.writeLeaderboardToFile(output, defaultSlice.entries, zoneNames, zoneMultipliers)
 
         // Registry dateRange = the default interval window (what the page opens with);

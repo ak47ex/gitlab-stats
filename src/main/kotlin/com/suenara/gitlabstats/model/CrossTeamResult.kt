@@ -43,6 +43,11 @@ data class TopPerformerByCategory(
 
 /**
  * Aggregated entry for cross-team leaderboard.
+ *
+ * Invariant: per-project entries (built by AggregateCrossTeamStats.buildLeaderboardEntry)
+ * carry [medianTimeToFirstComment] and [medianSelfResolveTime] as null - both duration
+ * medians are filled only during cross-project aggregation in aggregateLeaderboard,
+ * from the pooled raw values of the user's projects.
  */
 data class CrossTeamLeaderboardEntry(
     val position: Int,
