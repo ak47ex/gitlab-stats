@@ -5,7 +5,7 @@ import com.suenara.gitlabstats.UseCaseFactory
 import com.suenara.gitlabstats.model.DateRange
 import com.suenara.gitlabstats.model.ReportCategory
 import com.suenara.gitlabstats.storage.ReportRegistry
-import com.suenara.gitlabstats.usecase.ReportIntervals
+import com.suenara.gitlabstats.model.ReportIntervals
 import com.suenara.gitlabstats.util.ZoneClassifier
 import kotlinx.serialization.json.*
 

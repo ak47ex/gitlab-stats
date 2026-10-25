@@ -8,7 +8,7 @@ import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
 import com.suenara.gitlabstats.usecase.GamificationSlice
-import com.suenara.gitlabstats.usecase.ReportIntervals
+import com.suenara.gitlabstats.model.ReportIntervals
 import kotlinx.serialization.json.*
 
 /**

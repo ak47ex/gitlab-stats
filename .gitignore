@@ -40,3 +40,5 @@ bin/
 
 ### Local secrets ###
 local.properties
+### ObjectBox plugin backup (regenerated on every build) ###
+objectbox-models/default.json.bak

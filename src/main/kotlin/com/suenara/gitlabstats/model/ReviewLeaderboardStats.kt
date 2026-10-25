@@ -118,7 +118,6 @@ data class ReviewLeaderboardResult(
     val slices: List<LeaderboardSlice>,     // In-page interval views (week/month/...)
     val totalMrCount: Int,
     val totalAuthorCount: Int,
-    val teamStats: TeamStats,
 )
 
 /**
@@ -130,17 +129,6 @@ data class LeaderboardSlice(
     val entries: List<ReviewLeaderboardEntry>,
     val mrCount: Int,
     val authorCount: Int
-)
-
-/**
- * Aggregated team statistics.
- */
-data class TeamStats(
-    val avgEngagementScore: Double,
-    val avgMrCoverage: Double,
-    val avgAuthorDiversity: Double,
-    val mostActiveDay: LocalDate?,
-    val mostQuietDay: LocalDate?,
 )
 
 /**

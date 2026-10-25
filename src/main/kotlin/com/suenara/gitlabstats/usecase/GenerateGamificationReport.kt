@@ -2,6 +2,7 @@ package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.DeveloperXP
 import com.suenara.gitlabstats.model.IntervalWindow
+import com.suenara.gitlabstats.model.ReportIntervals
 import com.suenara.gitlabstats.model.QuestPeriod
 import com.suenara.gitlabstats.model.TeamAchievementStatus
 import com.suenara.gitlabstats.model.TeamAchievementsResult

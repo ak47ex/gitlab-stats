@@ -7,7 +7,7 @@ import com.suenara.gitlabstats.model.ReportCategory
 import com.suenara.gitlabstats.storage.ReportRegistry
 import com.suenara.gitlabstats.usecase.BotUserFilter
 import com.suenara.gitlabstats.usecase.CompositeUserFilter
-import com.suenara.gitlabstats.usecase.ReportIntervals
+import com.suenara.gitlabstats.model.ReportIntervals
 import com.suenara.gitlabstats.usecase.UserFilter
 import com.suenara.gitlabstats.usecase.WhitelistUserFilter
 import com.suenara.gitlabstats.util.ZoneClassifier

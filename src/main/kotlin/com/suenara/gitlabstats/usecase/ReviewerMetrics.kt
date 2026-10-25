@@ -2,10 +2,10 @@ package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.model.DatedDuration
 import com.suenara.gitlabstats.model.Discussion
+import com.suenara.gitlabstats.util.GitLabTime
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * Raw dated values backing the duration metrics of one reviewer within one project.
@@ -131,26 +131,15 @@ object ReviewerMetrics {
         val threadAuthorId = firstNote.author.id
         if (resolveNote.resolvedBy?.id != threadAuthorId) return null
 
-        // Same parsing rule as the pipelines: ISO offset date-time, offset dropped
-        // (UTC wall-clock caveat applies to these hours too).
-        val resolvedAt = parseTimestamp(resolveNote.resolvedAt) ?: return null
+        val resolvedAt = GitLabTime.parseDateTime(resolveNote.resolvedAt) ?: return null
         val lastForeignCommentAt = notes
             .filter { !it.system && it.author.id != threadAuthorId }
-            .mapNotNull { parseTimestamp(it.createdAt) }
+            .mapNotNull { GitLabTime.parseDateTime(it.createdAt) }
             .maxOrNull() ?: return null
 
         val duration = Duration.between(lastForeignCommentAt, resolvedAt)
         if (duration.isNegative) return null
 
         return DatedDuration(resolvedAt.toLocalDate(), duration)
-    }
-
-    private fun parseTimestamp(value: String?): LocalDateTime? {
-        if (value == null) return null
-        return try {
-            LocalDateTime.parse(value, DateTimeFormatter.ISO_DATE_TIME)
-        } catch (e: Exception) {
-            null
-        }
     }
 }

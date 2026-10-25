@@ -3,6 +3,7 @@ package com.suenara.gitlabstats.usecase
 import com.suenara.gitlabstats.model.Badge
 import com.suenara.gitlabstats.model.BadgeWithLevel
 import com.suenara.gitlabstats.model.ReviewLeaderboardEntry
+import com.suenara.gitlabstats.model.ReportIntervals
 import com.suenara.gitlabstats.model.ReviewLeaderboardResult
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml

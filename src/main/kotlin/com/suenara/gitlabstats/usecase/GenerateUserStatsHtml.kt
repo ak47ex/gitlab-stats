@@ -2,6 +2,7 @@ package com.suenara.gitlabstats.usecase
 
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.model.IntervalWindow
+import com.suenara.gitlabstats.model.ReportIntervals
 import com.suenara.gitlabstats.model.User
 import com.suenara.gitlabstats.usecase.html.AvatarHtml.generateAvatarHtml
 import com.suenara.gitlabstats.usecase.html.HtmlEscaping.escapeHtml

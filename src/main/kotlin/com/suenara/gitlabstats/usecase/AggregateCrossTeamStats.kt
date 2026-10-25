@@ -7,6 +7,7 @@ import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
+import com.suenara.gitlabstats.util.GitLabTime
 import com.suenara.gitlabstats.util.StreakCalculator
 import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
@@ -16,7 +17,6 @@ import kotlinx.coroutines.flow.toList
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * Aggregates review statistics across multiple projects for cross-team comparison.
@@ -29,8 +29,6 @@ class AggregateCrossTeamStats(
     private val mrFilter: MrFilter = DefaultMrFilter(),
     private val userFilter: UserFilter = BotUserFilter()
 ) {
-    private val isoFormatter = DateTimeFormatter.ISO_DATE_TIME
-
     /**
      * Aggregate statistics from multiple projects.
      */
@@ -146,24 +144,21 @@ class AggregateCrossTeamStats(
                             val builder = reviewerStats.getOrPut(note.author.id) {
                                 ReviewerStatsBuilder(note.author.id)
                             }
-                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                             val noteDate = noteDateTime?.toLocalDate()
-                            if (noteDate != null) {
+                            // The whole note-processing block is gated by the note date,
+                            // symmetrically to GetReviewLeaderboard: a retro report
+                            // (to_date in the past) must not pick up notes written after
+                            // to_date on MRs of the period, neither into the activity
+                            // counters nor into the timing metric.
+                            if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                 builder.comments++
                                 builder.mrIdsWithActivity.add(result.mrIid)
                                 builder.authorIdsReviewed.add(result.authorId)
                                 if (note.body.length >= 150) builder.detailedComments++
                                 builder.dailyActivity[noteDate] =
                                     builder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                // ONLY the first-comment candidates are gated by the
-                                // note date: without this a retro report (to_date in the
-                                // past) would pick up notes written after to_date on MRs
-                                // of the period. Unlike GetReviewLeaderboard, the activity
-                                // counters above count every note of the period's MRs -
-                                // see td-024 before changing that.
-                                if (isInDateRange(noteDate, periodStart, periodEnd)) {
-                                    ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
-                                }
+                                ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                             }
                         }
                     }
@@ -184,7 +179,7 @@ class AggregateCrossTeamStats(
                         }
 
                         val threadDate = parseDate(firstNote.createdAt)
-                        if (threadDate != null) {
+                        if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
                             builder.threads++
                             builder.mrIdsWithActivity.add(result.mrIid)
                             builder.authorIdsReviewed.add(result.authorId)
@@ -197,21 +192,18 @@ class AggregateCrossTeamStats(
                             val noteBuilder = reviewerStats.getOrPut(note.author.id) {
                                 ReviewerStatsBuilder(note.author.id)
                             }
-                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                             val noteDate = noteDateTime?.toLocalDate()
-                            if (noteDate != null) {
+                            // Offered to EVERY note author (replies in foreign threads
+                            // included); the whole block is date-gated symmetrically to
+                            // GetReviewLeaderboard (see the individual-note branch above).
+                            if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                 noteBuilder.comments++
                                 noteBuilder.mrIdsWithActivity.add(result.mrIid)
                                 noteBuilder.authorIdsReviewed.add(result.authorId)
                                 noteBuilder.dailyActivity[noteDate] =
                                     noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                // Offered to EVERY note author (replies in foreign threads
-                                // included). Only the candidate is date-gated; the activity
-                                // counters above count every note of the period's MRs -
-                                // see td-024 before changing that.
-                                if (isInDateRange(noteDate, periodStart, periodEnd)) {
-                                    ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
-                                }
+                                ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                             }
                         }
                     }
@@ -282,7 +274,7 @@ class AggregateCrossTeamStats(
             runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid, mr.state.name.lowercase()) }.getOrNull()
         }
 
-        val mrCreatedAt = parseDateTime(mr.createdAt) ?: LocalDateTime.now()
+        val mrCreatedAt = GitLabTime.parseDateTime(mr.createdAt) ?: LocalDateTime.now()
 
         MrProcessingResult(
             mrIid = mr.iid,
@@ -555,10 +547,7 @@ class AggregateCrossTeamStats(
         !date.isBefore(start) && !date.isAfter(end)
 
     private fun parseDate(dateTimeStr: String): LocalDate? =
-        try { parseDateTime(dateTimeStr)?.toLocalDate() } catch (e: Exception) { null }
-
-    private fun parseDateTime(dateTimeStr: String): LocalDateTime? =
-        try { LocalDateTime.parse(dateTimeStr, isoFormatter) } catch (e: Exception) { null }
+        try { GitLabTime.parseDateTime(dateTimeStr)?.toLocalDate() } catch (e: Exception) { null }
 
     private fun formatDuration(duration: Duration): String {
         val hours = duration.toHours()

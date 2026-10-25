@@ -7,6 +7,7 @@ import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.project.ProjectRepository
 import com.suenara.gitlabstats.repository.user.UserRepository
+import com.suenara.gitlabstats.util.GitLabTime
 import com.suenara.gitlabstats.util.StreakCalculator
 import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
@@ -16,7 +17,6 @@ import kotlinx.coroutines.flow.toList
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * Collects review statistics for leaderboard generation.
@@ -36,8 +36,6 @@ class GetReviewLeaderboard(
     private val mrFilter: MrFilter = DefaultMrFilter(),
     private val userFilter: UserFilter = BotUserFilter()
 ) {
-    private val isoFormatter = DateTimeFormatter.ISO_DATE_TIME
-
     private data class MrProcessingResult(
         val mrIid: Long,
         val authorId: Long,
@@ -66,13 +64,19 @@ class GetReviewLeaderboard(
     ): ReviewLeaderboardResult {
         L.info("Fetching merge requests for leaderboard...")
 
-        // Master window: explicit from_date/to_date for retro reports, otherwise "all
-        // time" via the early sentinel date. Always bounded by explicit dates: the
+        // Master window and interval slices share ONE source of truth: windowsFor
+        // resolves the declaration once (single parsing, single LocalDate.now() per
+        // run). Retro report: the single CUSTOM window IS the master window. Standard
+        // run: the master range equals the ALL_TIME window (sentinel..today). The
+        // master window is always bounded by explicit dates on purpose - the
         // repository's ALL-state query only takes the cache early-return path when NO
         // date filters are present, and that path serves merged MRs only - opened MRs
         // would be silently lost (see ReportInterval.ALL_TIME_START).
-        val periodStart = fromDate?.let { LocalDate.parse(it) } ?: ReportInterval.ALL_TIME_START
-        val periodEnd = toDate?.let { LocalDate.parse(it) } ?: LocalDate.now()
+        val sliceWindows = ReportIntervals.windowsFor(fromDate, toDate, today = LocalDate.now())
+        val masterWindow = sliceWindows.firstOrNull { it.interval == ReportInterval.CUSTOM }
+            ?: sliceWindows.first { it.interval == ReportInterval.ALL_TIME }
+        val periodStart = masterWindow.start
+        val periodEnd = masterWindow.end
 
         // Build combined user filter
         val effectiveFilter = when {
@@ -138,7 +142,7 @@ class GetReviewLeaderboard(
                                 ReviewerStatsBuilder(note.author.id)
                             }
 
-                            val noteDateTime = parseDateTime(note.createdAt)
+                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                             val noteDate = noteDateTime?.toLocalDate()
                             if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                 builder.comments++
@@ -180,7 +184,7 @@ class GetReviewLeaderboard(
                             }
                         }
 
-                        val threadDateTime = parseDateTime(firstNote.createdAt)
+                        val threadDateTime = GitLabTime.parseDateTime(firstNote.createdAt)
                         val threadDate = threadDateTime?.toLocalDate()
                         if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
                             builder.threads++
@@ -198,7 +202,7 @@ class GetReviewLeaderboard(
                                         ReviewerStatsBuilder(note.author.id)
                                     }
 
-                                    val noteDateTime = parseDateTime(note.createdAt)
+                                    val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                                     val noteDate = noteDateTime?.toLocalDate()
                                     if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
                                         noteBuilder.comments++
@@ -236,7 +240,7 @@ class GetReviewLeaderboard(
                     }
 
                     val approvedAt = result.approvalStatus.updatedAt
-                    val approveDateTime = parseDateTime(approvedAt)
+                    val approveDateTime = GitLabTime.parseDateTime(approvedAt)
                     val approveDate = approveDateTime?.toLocalDate()
 
                     if (approveDate != null && isInDateRange(approveDate, periodStart, periodEnd)) {
@@ -289,7 +293,6 @@ class GetReviewLeaderboard(
         // A retro report (explicit from_date/to_date) gets a single CUSTOM slice reusing
         // the master entries as-is - the master data is already bounded to the requested
         // window, so wider tabs would relabel that same data as "all time" etc.
-        val sliceWindows = ReportIntervals.windowsFor(fromDate, toDate)
         val customWindow = sliceWindows.singleOrNull()?.takeIf { it.interval == ReportInterval.CUSTOM }
         val slices = if (customWindow != null) {
             listOf(
@@ -330,17 +333,13 @@ class GetReviewLeaderboard(
             }
         }
 
-        // Calculate team stats
-        val teamStats = calculateTeamStats(entries, periodStart, periodEnd)
-
         return ReviewLeaderboardResult(
             periodStart = periodStart,
             periodEnd = periodEnd,
             entries = positionedEntries,
             slices = slices,
             totalMrCount = totalMrCount,
-            totalAuthorCount = totalAuthorCount,
-            teamStats = teamStats
+            totalAuthorCount = totalAuthorCount
         )
     }
 
@@ -355,7 +354,7 @@ class GetReviewLeaderboard(
             runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid, mr.state.name.lowercase()) }.getOrNull()
         }
 
-        val mrCreatedAt = parseDateTime(mr.createdAt) ?: LocalDateTime.now()
+        val mrCreatedAt = GitLabTime.parseDateTime(mr.createdAt) ?: LocalDateTime.now()
 
         MrProcessingResult(
             mrIid = mr.iid,
@@ -661,56 +660,9 @@ class GetReviewLeaderboard(
             }
     }
 
-    private fun calculateTeamStats(
-        entries: List<ReviewLeaderboardEntry>,
-        periodStart: LocalDate,
-        periodEnd: LocalDate
-    ): TeamStats {
-        if (entries.isEmpty()) {
-            return TeamStats(
-                avgEngagementScore = 0.0,
-                avgMrCoverage = 0.0,
-                avgAuthorDiversity = 0.0,
-                mostActiveDay = null,
-                mostQuietDay = null
-            )
-        }
-
-        val avgEngagement = entries.map { it.engagementScore }.average()
-        val avgCoverage = entries.map { it.mrCoverage }.average()
-        val avgDiversity = entries.map { it.authorDiversity }.average()
-
-        // Find most active and quiet days across all reviewers
-        val allDailyActivity = mutableMapOf<LocalDate, Int>()
-        entries.forEach { entry ->
-            entry.stats.dailyActivity.forEach { (date, count) ->
-                allDailyActivity[date] = allDailyActivity.getOrDefault(date, 0) + count
-            }
-        }
-
-        val mostActiveDay = allDailyActivity.maxByOrNull { it.value }?.key
-        val mostQuietDay = allDailyActivity.filter { it.value > 0 }.minByOrNull { it.value }?.key
-
-        return TeamStats(
-            avgEngagementScore = avgEngagement,
-            avgMrCoverage = avgCoverage,
-            avgAuthorDiversity = avgDiversity,
-            mostActiveDay = mostActiveDay,
-            mostQuietDay = mostQuietDay
-        )
-    }
-
     private fun parseDate(dateTimeStr: String): LocalDate? {
         return try {
-            parseDateTime(dateTimeStr)?.toLocalDate()
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun parseDateTime(dateTimeStr: String): LocalDateTime? {
-        return try {
-            LocalDateTime.parse(dateTimeStr, isoFormatter)
+            GitLabTime.parseDateTime(dateTimeStr)?.toLocalDate()
         } catch (e: Exception) {
             null
         }
