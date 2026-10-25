@@ -733,7 +733,9 @@ class GenerateUserStatsHtml {
         zone: String? = null
     ): String {
         val initials = stats.user.name.split(" ").map { it.first() }.take(2).joinToString("")
-        val avatarHtml = if (isAverage) initials else generateAvatarHtml(stats.user.avatarUrl, initials)
+        // The average card bypasses AvatarHtml, so its initials take the same escapeHtml
+        // path AvatarHtml applies internally - protection by value, not by source.
+        val avatarHtml = if (isAverage) escapeHtml(initials) else generateAvatarHtml(stats.user.avatarUrl, initials)
 
         val lifetimeDisplay = formatLifetime(stats.avgMrLifetimeHours)
         val lifetimeTooltip = if (stats.avgMrLifetimeHours > 0) {

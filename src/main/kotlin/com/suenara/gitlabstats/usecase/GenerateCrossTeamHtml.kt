@@ -335,7 +335,7 @@ class GenerateCrossTeamHtml {
             <td><div class="position $positionClass">${index + 1}</div></td>
             <td>
                 <div class="user-cell">
-                    <div class="user-avatar">$initials</div>
+                    <div class="user-avatar">${escapeHtml(initials)}</div>
                     <div>
                         <div class="user-name">${escapeHtml(entry.user.name)}</div>
                         <div class="user-username">@${escapeHtml(entry.user.username)}</div>

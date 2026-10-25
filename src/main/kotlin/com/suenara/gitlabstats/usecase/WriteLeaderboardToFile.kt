@@ -69,11 +69,11 @@ class WriteLeaderboardToFile {
     }
 
     private fun escapeCsv(value: String): String {
-        // Formula injection guard: a leading =, +, -, @ or TAB makes spreadsheet apps
-        // interpret the cell as a formula; a leading apostrophe defuses it (quoting
-        // alone does not help - Excel evaluates quoted cells too). td-002 tracks the
-        // remaining CSV writers.
-        val guarded = if (value.isNotEmpty() && value.first() in "=+-@\t") "'$value" else value
+        // Formula injection guard: a leading =, +, -, @, TAB or CR makes spreadsheet
+        // apps interpret the cell as a formula; a leading apostrophe defuses it
+        // (quoting alone does not help - Excel evaluates quoted cells too). td-002
+        // tracks the remaining CSV writers.
+        val guarded = if (value.isNotEmpty() && value.first() in "=+-@\t\r") "'$value" else value
         return guarded.replace("\"", "\"\"")
     }
 
