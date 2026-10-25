@@ -91,6 +91,11 @@ HTML собирается строковой интерполяцией в ге�
 `HtmlEscaping.kt`. Экранирование обязательно для любых данных из GitLab: имена, названия
 проектов, тексты комментариев подконтрольны сотрудникам.
 
+**Парсинг GitLab-таймстемпов — только через `util/GitLabTime.parseDateTime`/`parseDate`**
+(wall-clock, offset отбрасывается; null при неудаче). Локальные копии парсера не заводить.
+Текущие исключения — GetFullUserStats, WriteMergeRequestsToFile и epoch-millis в
+MergeRequestLocalSource — tracked в td-027.
+
 Исключение по CSV: `escapeCsv` в `WriteFullStatsToFile.kt` и `WriteLeaderboardToFile.kt`
 намеренно разные и не объединены — у первого полное экранирование с условным обрамлением
 в кавычки, у второго только удвоение кавычек, потому что вызывающий код обрамляет поля
@@ -171,6 +176,7 @@ Main.kt
 - `model/ReviewLeaderboardStats.kt` — модели данных, Badge enum с уровнями
 - `usecase/GetReviewLeaderboard.kt` — бизнес-логика сбора статистики
 - `usecase/GenerateReviewLeaderboardHtml.kt` — генерация HTML
+- `util/GitLabTime.kt` — парсинг GitLab-таймстемпов (wall-clock, offset отбрасывается)
 - `util/StreakCalculator.kt` — расчёт streak с учётом выходных
 - `util/ZoneClassifier.kt` — классификация по зонам относительно медианы команды
 

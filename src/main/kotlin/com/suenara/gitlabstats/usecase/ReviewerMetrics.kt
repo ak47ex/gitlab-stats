@@ -55,6 +55,9 @@ object ReviewerMetrics {
             }
         }
 
+        /** True when no candidate has been offered yet. */
+        val isEmpty: Boolean get() = minByMr.isEmpty()
+
         /** One value per MR (its earliest qualifying comment). */
         fun toList(): List<DatedDuration> = minByMr.values.toList()
     }

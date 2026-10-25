@@ -529,7 +529,7 @@ class GetFullUserStats(
     companion object {
         // Night window for the night_shift quest: 22:00 up to 05:59. Same bounds and same
         // caveat as GetReviewLeaderboard.kt's NIGHT_OWL badge (not shared - that constant is
-        // private to a different class): parseDateTime/isoFormatter here also drop the offset,
+        // private to a different class): the raw LocalDateTime.parse calls with isoFormatter here also drop the offset,
         // so these are UTC hours from the GitLab API response, not the developer's local time.
         private const val LATE_NIGHT_HOUR_START = 22
         private const val LATE_NIGHT_HOUR_END = 6

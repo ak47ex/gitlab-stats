@@ -307,7 +307,7 @@ class GetReviewLeaderboard(
             // Created dates are parsed once and reused by every window (the MR list is
             // the same for all slices, only the window bounds differ).
             val mrsWithCreatedDate: List<Pair<MergeRequest, LocalDate>> = mergeRequests.mapNotNull { mr ->
-                parseDate(mr.createdAt)?.let { mr to it }
+                GitLabTime.parseDate(mr.createdAt)?.let { mr to it }
             }
             sliceWindows.map { window ->
                 val windowMrs = mrsWithCreatedDate.filter { (_, created) ->
@@ -658,14 +658,6 @@ class GetReviewLeaderboard(
                 val last = perMr.maxOf { it.dateTime }
                 Duration.between(first, last).toMinutes() / 60.0
             }
-    }
-
-    private fun parseDate(dateTimeStr: String): LocalDate? {
-        return try {
-            GitLabTime.parseDateTime(dateTimeStr)?.toLocalDate()
-        } catch (e: Exception) {
-            null
-        }
     }
 
     private fun isInDateRange(date: LocalDate, start: LocalDate, end: LocalDate): Boolean {

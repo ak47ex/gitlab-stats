@@ -141,17 +141,19 @@ class AggregateCrossTeamStats(
                 if (discussion.individualNote) {
                     discussion.notes.forEach { note ->
                         if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                            val builder = reviewerStats.getOrPut(note.author.id) {
-                                ReviewerStatsBuilder(note.author.id)
-                            }
                             val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                             val noteDate = noteDateTime?.toLocalDate()
                             // The whole note-processing block is gated by the note date,
                             // symmetrically to GetReviewLeaderboard: a retro report
                             // (to_date in the past) must not pick up notes written after
                             // to_date on MRs of the period, neither into the activity
-                            // counters nor into the timing metric.
+                            // counters nor into the timing metric. The builder is created
+                            // only after the gate passes - an author whose every note is
+                            // out of the window must not get a zero-score entry.
                             if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                val builder = reviewerStats.getOrPut(note.author.id) {
+                                    ReviewerStatsBuilder(note.author.id)
+                                }
                                 builder.comments++
                                 builder.mrIdsWithActivity.add(result.mrIid)
                                 builder.authorIdsReviewed.add(result.authorId)
@@ -178,7 +180,7 @@ class AggregateCrossTeamStats(
                             }
                         }
 
-                        val threadDate = parseDate(firstNote.createdAt)
+                        val threadDate = GitLabTime.parseDate(firstNote.createdAt)
                         if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
                             builder.threads++
                             builder.mrIdsWithActivity.add(result.mrIid)
@@ -189,15 +191,19 @@ class AggregateCrossTeamStats(
                     // Count all notes as comments
                     discussion.notes.forEach { note ->
                         if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                            val noteBuilder = reviewerStats.getOrPut(note.author.id) {
-                                ReviewerStatsBuilder(note.author.id)
-                            }
                             val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
                             val noteDate = noteDateTime?.toLocalDate()
                             // Offered to EVERY note author (replies in foreign threads
-                            // included); the whole block is date-gated symmetrically to
-                            // GetReviewLeaderboard (see the individual-note branch above).
+                            // included), each note gated by ITS OWN date. Unlike
+                            // GetReviewLeaderboard, this loop sits OUTSIDE the
+                            // threadDate gate above (pre-existing arrangement, see
+                            // td-029): a reply in a thread created outside the window
+                            // still counts when the reply's own date is inside it.
+                            // The builder is created only after the gate passes.
                             if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                val noteBuilder = reviewerStats.getOrPut(note.author.id) {
+                                    ReviewerStatsBuilder(note.author.id)
+                                }
                                 noteBuilder.comments++
                                 noteBuilder.mrIdsWithActivity.add(result.mrIid)
                                 noteBuilder.authorIdsReviewed.add(result.authorId)
@@ -227,7 +233,16 @@ class AggregateCrossTeamStats(
         val totalMrCount = mergeRequests.size
         val totalAuthorCount = authorIds.size
 
-        val entries = reviewerStats.map { (userId, builder) ->
+        // Builders whose every activity fell outside the reporting window must not
+        // become zero-score entries (and must not trigger a userRepository lookup per
+        // author). A builder with only dated data (e.g. self-resolve delays landed in
+        // the window while the thread's counters did not) is legitimate - keep it.
+        val activeStats = reviewerStats.filterValues {
+            it.comments > 0 || it.threads > 0 || it.approves > 0 ||
+                !it.firstComments.isEmpty || it.datedSelfResolveDelays.isNotEmpty()
+        }
+
+        val entries = activeStats.map { (userId, builder) ->
             val user = try {
                 userRepository.getUser(userId)
             } catch (e: Exception) {
@@ -243,7 +258,7 @@ class AggregateCrossTeamStats(
             entries = entries,
             // Raw dated values per reviewer: pooled across projects before aggregation,
             // so cross-project medians are computed over concatenated raw data.
-            rawMetrics = reviewerStats.mapValues { (_, builder) ->
+            rawMetrics = activeStats.mapValues { (_, builder) ->
                 ReviewerRawMetrics(
                     datedFirstComments = builder.firstComments.toList(),
                     datedSelfResolveDelays = builder.datedSelfResolveDelays.toList()
@@ -545,9 +560,6 @@ class AggregateCrossTeamStats(
 
     private fun isInDateRange(date: LocalDate, start: LocalDate, end: LocalDate): Boolean =
         !date.isBefore(start) && !date.isAfter(end)
-
-    private fun parseDate(dateTimeStr: String): LocalDate? =
-        try { GitLabTime.parseDateTime(dateTimeStr)?.toLocalDate() } catch (e: Exception) { null }
 
     private fun formatDuration(duration: Duration): String {
         val hours = duration.toHours()
