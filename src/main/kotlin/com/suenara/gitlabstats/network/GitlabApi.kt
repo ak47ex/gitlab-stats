@@ -2,17 +2,21 @@ package com.suenara.gitlabstats.network
 
 import com.suenara.gitlabstats.JsonFactory
 import com.suenara.gitlabstats.L
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
 import java.time.Duration
+import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
 class GitlabApi(
@@ -147,29 +151,48 @@ class GitlabApi(
 
     private class RequestImpl(val api: GitlabApi, val httpRequest: HttpRequest) : Request {
         override suspend fun execute(): Response = api.rateLimiter.withLimit {
-            var retryCount = 3
+            var remainingRetries = MAX_RETRIES
+
+            // Единый путь ретрая: декремент + лог + backoff. false - попытки исчерпаны.
+            suspend fun scheduleRetry(message: String): Boolean {
+                if (remainingRetries <= 0) return false
+                remainingRetries--
+                L.warn("$message (${MAX_RETRIES - remainingRetries}/$MAX_RETRIES): ${httpRequest.uri()}")
+                delay(Random.nextLong(100, 1000))
+                return true
+            }
+
             while (true) {
                 try {
-                    val result = withContext(Dispatchers.IO) { api.execute(httpRequest) }
-                    if (result.code == 200 || retryCount <= 0) {
+                    // withTimeout покрывает весь обмен, включая чтение тела ответа:
+                    // HttpRequest.timeout() ограничивает только фазу заголовков, а
+                    // зависшее тело ответа им не ловится. runInterruptible обязателен -
+                    // прерывание потока единственный способ прервать client.send().
+                    val result = withTimeout(api.requestTimeout.toMillis()) {
+                        runInterruptible(Dispatchers.IO) { api.execute(httpRequest) }
+                    }
+                    if (result.code == 200 || !scheduleRetry("Request failed with HTTP ${result.code}")) {
                         return@withLimit result
-                    } else {
-                        retryCount--
-                        delay(Random.nextLong(100, 1000))
                     }
-                } catch (e: HttpTimeoutException) {
-                    // Таймаут ретраим как временный сбой: оборванное HTTP/2-соединение
-                    // лечится повтором на свежем соединении
-                    if (retryCount <= 0) {
-                        throw e
-                    }
-                    retryCount--
-                    L.warn("Request timed out, retrying (${3 - retryCount}/3): ${httpRequest.uri()}")
-                    delay(Random.nextLong(100, 1000))
+                } catch (e: TimeoutCancellationException) {
+                    // Дедлайн withTimeout. Сначала отсекаем внешнюю отмену корутины -
+                    // её глотать нельзя (structured concurrency).
+                    coroutineContext.ensureActive()
+                    if (!scheduleRetry("Request timed out")) throw e
+                } catch (e: IOException) {
+                    // Покрывает и HttpTimeoutException (timeout фазы заголовков), и
+                    // обрывы соединения (connection reset / GOAWAY на мёртвом
+                    // HTTP/2-соединении). Все запросы GET - идемпотентны, ретрай
+                    // безопасен.
+                    if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}: ${e.message}")) throw e
                 }
             }
             @Suppress("UNREACHABLE_CODE")
             throw IllegalStateException("Should not reach here")
+        }
+
+        companion object {
+            private const val MAX_RETRIES = 3
         }
     }
 

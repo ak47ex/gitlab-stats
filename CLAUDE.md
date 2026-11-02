@@ -60,7 +60,7 @@ src/main/kotlin/com/suenara/gitlabstats/
 ### Ключевые компоненты
 
 - **Action** - интерфейс с методом `suspend fun run(declaration: JsonObject)`. Действия регистрируются в `ActionController` в `Main.kt` и запускаются параллельно из JSON конфигурации. Для добавления нового action: создать класс, реализующий `Action`, и зарегистрировать его в `ActionController` в `Main.kt`.
-- **GitlabApi** - HTTP клиент для GitLab REST API v4. Возвращает `Request` объекты с автоматическим retry (3 попытки). Поддерживает пагинацию через утилиты в `ApiUtils.kt`.
+- **GitlabApi** - HTTP клиент для GitLab REST API v4. Возвращает `Request` объекты с автоматическим retry (3 попытки, по не-200 и сетевым сбоям/таймауту) и таймаутом запроса 120s (захардкожено в `requestTimeout`, не конфиг). Поддерживает пагинацию через утилиты в `ApiUtils.kt`.
 - **Repository** - паттерн Repository с разделением на `LocalSource` (ObjectBox кэширование) и `RemoteSource` (API). Не все репозитории имеют локальный источник (например, MergeRequestRepository - только remote).
 - **ObjectBox** - NoSQL база данных для кэширования пользователей, проектов и групп. Инициализация через `Box` object. Данные хранятся в директории `gitlab-db/`.
 - **UseCase** - бизнес-логика, создаваемая через `UseCaseFactory`. Каждый UseCase работает с одним или несколькими Repository.
