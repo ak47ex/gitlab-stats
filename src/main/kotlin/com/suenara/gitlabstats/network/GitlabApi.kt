@@ -178,7 +178,12 @@ class GitlabApi(
                     // Дедлайн withTimeout. Сначала отсекаем внешнюю отмену корутины -
                     // её глотать нельзя (structured concurrency).
                     coroutineContext.ensureActive()
-                    if (!scheduleRetry("Request timed out")) throw e
+                    // TimeoutCancellationException - наследник CancellationException:
+                    // наружу из suspend-функции его выпускать нельзя, upstream трактует
+                    // его как отмену корутины и роняет весь батч. Маппим в IOException.
+                    if (!scheduleRetry("Request timed out")) {
+                        throw IOException("Request timed out after $MAX_RETRIES retries: ${httpRequest.uri()}", e)
+                    }
                 } catch (e: IOException) {
                     // Покрывает и HttpTimeoutException (timeout фазы заголовков), и
                     // обрывы соединения (connection reset / GOAWAY на мёртвом
