@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import kotlin.random.Random
 
@@ -29,12 +30,20 @@ class GitlabApi(
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
 
+    // Таймаут на весь обмен запрос-ответ. connectTimeout клиента покрывает только
+    // установку соединения: без этого таймаута запрос, зависший на оборванном
+    // HTTP/2-соединении (сервер закрыл простаивающий стрим), ждёт вечно -
+    // CI-джоба молча умирает по stuck_or_timeout (см. лог job 397936273).
+    private val requestTimeout = Duration.ofSeconds(120)
+
+    private fun request(url: String): HttpRequest = HttpRequest.newBuilder(URI.create(url))
+        .timeout(requestTimeout)
+        .GET()
+        .header("Private-Token", privateToken)
+        .build()
+
     fun get(query: String): Request {
-        return HttpRequest.newBuilder(URI.create("${apiUrl}/$query"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("${apiUrl}/$query").let { RequestImpl(this, it) }
     }
 
     fun post(query: String, args: Map<String, Any?>): Request {
@@ -42,115 +51,59 @@ class GitlabApi(
     }
 
     fun getGroups(page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun findGroups(query: String, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&search=$query&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&search=$query&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getGroup(groupId: Long): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/groups/$groupId"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/groups/$groupId").let { RequestImpl(this, it) }
     }
 
     fun getGroupMembers(groupId: Long, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/groups/$groupId/members/all?&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/groups/$groupId/members/all?&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getUsers(page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/users?&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/users?&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getUser(userId: Long): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/users/$userId"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/users/$userId").let { RequestImpl(this, it) }
     }
 
     fun findUsers(query: String, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/users?search=$query&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/users?search=$query&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getProjectMembers(projectId: Long, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/members/all?&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId/members/all?&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getProject(projectId: Long): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId").let { RequestImpl(this, it) }
     }
 
     fun getProjects(page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects?&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects?&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun findProjects(query: String, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects?search=$query&page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects?search=$query&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getMrNotes(projectId: Long, mergeRequestIid: Long, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/notes?page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/notes?page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getMrChanges(projectId: Long, mergeRequestIid: Long): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/changes"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/changes").let { RequestImpl(this, it) }
     }
 
     fun getMrDiscussions(projectId: Long, mergeRequestIid: Long, page: Int, perPage: Int): Request {
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/discussions?page=$page&per_page=$perPage"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId/merge_requests/$mergeRequestIid/discussions?page=$page&per_page=$perPage").let { RequestImpl(this, it) }
     }
 
     fun getUserEvents(userId: Long, page: Int, perPage: Int, action: String? = null, targetType: String? = null, before: String? = null, after: String? = null): Request {
@@ -161,11 +114,7 @@ class GitlabApi(
             before?.let { append("&before=$it") }
             after?.let { append("&after=$it") }
         }
-        return HttpRequest.newBuilder(URI.create("$apiUrl/users/$userId/events?$queryParams"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/users/$userId/events?$queryParams").let { RequestImpl(this, it) }
     }
 
     fun getProjectCommits(projectId: Long, page: Int, perPage: Int, refName: String? = null, since: String? = null, until: String? = null, withStats: Boolean = true): Request {
@@ -176,11 +125,7 @@ class GitlabApi(
             since?.let { append("&since=$it") }
             until?.let { append("&until=$it") }
         }
-        return HttpRequest.newBuilder(URI.create("$apiUrl/projects/$projectId/repository/commits?$queryParams"))
-            .GET()
-            .header("Private-Token", privateToken)
-            .build()
-            .let { RequestImpl(this, it) }
+        return request("$apiUrl/projects/$projectId/repository/commits?$queryParams").let { RequestImpl(this, it) }
     }
 
     suspend fun execute(request: Request): Response {
@@ -204,11 +149,22 @@ class GitlabApi(
         override suspend fun execute(): Response = api.rateLimiter.withLimit {
             var retryCount = 3
             while (true) {
-                val result = withContext(Dispatchers.IO) { api.execute(httpRequest) }
-                if (result.code == 200 || retryCount <= 0) {
-                    return@withLimit result
-                } else {
+                try {
+                    val result = withContext(Dispatchers.IO) { api.execute(httpRequest) }
+                    if (result.code == 200 || retryCount <= 0) {
+                        return@withLimit result
+                    } else {
+                        retryCount--
+                        delay(Random.nextLong(100, 1000))
+                    }
+                } catch (e: HttpTimeoutException) {
+                    // Таймаут ретраим как временный сбой: оборванное HTTP/2-соединение
+                    // лечится повтором на свежем соединении
+                    if (retryCount <= 0) {
+                        throw e
+                    }
                     retryCount--
+                    L.warn("Request timed out, retrying (${3 - retryCount}/3): ${httpRequest.uri()}")
                     delay(Random.nextLong(100, 1000))
                 }
             }
