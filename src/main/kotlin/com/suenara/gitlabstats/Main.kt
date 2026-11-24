@@ -2,6 +2,7 @@ package com.suenara.gitlabstats
 
 import com.suenara.gitlabstats.action.*
 import com.suenara.gitlabstats.network.GitlabApi
+import com.suenara.gitlabstats.storage.Box
 import com.suenara.gitlabstats.storage.ReportRegistry
 import kotlinx.coroutines.async
 import kotlinx.serialization.json.*
@@ -76,7 +77,7 @@ suspend fun main(args: Array<String>) {
     } finally {
         // Release native ObjectBox resources deterministically instead of leaving them
         // to the JVM finalizer, which closes them from a foreign thread.
-        com.suenara.gitlabstats.storage.Box.closeIfOpened()
+        Box.closeIfOpened()
     }
 
     if (failedActions > 0) {
