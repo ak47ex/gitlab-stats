@@ -8,7 +8,6 @@ import com.suenara.gitlabstats.repository.discussion.DiscussionRemoteSource
 import com.suenara.gitlabstats.repository.discussion.DiscussionRepository
 import com.suenara.gitlabstats.repository.event.UserEventRemoteSource
 import com.suenara.gitlabstats.repository.event.UserEventRepository
-import com.suenara.gitlabstats.repository.group.GroupDataMapper
 import com.suenara.gitlabstats.repository.group.GroupLocalSource
 import com.suenara.gitlabstats.repository.group.GroupRemoteSource
 import com.suenara.gitlabstats.repository.group.GroupRepository
@@ -18,35 +17,32 @@ import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRemoteSource
 import com.suenara.gitlabstats.repository.mergerequest.MergeRequestRepository
 import com.suenara.gitlabstats.repository.note.NoteRemoteSource
 import com.suenara.gitlabstats.repository.note.NoteRepository
-import com.suenara.gitlabstats.repository.project.ProjectDataMapper
 import com.suenara.gitlabstats.repository.project.ProjectLocalSource
 import com.suenara.gitlabstats.repository.project.ProjectRemoteSource
 import com.suenara.gitlabstats.repository.project.ProjectRepository
-import com.suenara.gitlabstats.repository.user.UserDataMapper
 import com.suenara.gitlabstats.repository.user.UserLocalSource
 import com.suenara.gitlabstats.repository.user.UserRemoteSource
 import com.suenara.gitlabstats.repository.user.UserRepository
-import com.suenara.gitlabstats.storage.Box
 
 class RepositoryFactory(private val api: GitlabApi) {
 
     val userRepository: UserRepository
         get() {
-            val localUserSource = UserLocalSource(Box.userStore(), UserDataMapper())
+            val localUserSource = UserLocalSource.create()
             val remoteUserSource = UserRemoteSource(api)
             return UserRepository(localUserSource, remoteUserSource)
         }
 
     val projectRepository: ProjectRepository
         get() {
-            val localProjectSource = ProjectLocalSource(Box.projectStore(), ProjectDataMapper())
+            val localProjectSource = ProjectLocalSource.create()
             val remoteProjectSource = ProjectRemoteSource(api)
             return ProjectRepository(localProjectSource, remoteProjectSource)
         }
 
     val groupRepository: GroupRepository
         get() {
-            val localGroupSource = GroupLocalSource(Box.groupStore(), GroupDataMapper())
+            val localGroupSource = GroupLocalSource.create()
             val remoteGroupSource = GroupRemoteSource(api)
             return GroupRepository(localGroupSource, remoteGroupSource)
         }
