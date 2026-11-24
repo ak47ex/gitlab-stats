@@ -279,7 +279,7 @@ class GetReviewLeaderboard(
             )
         }
             .filterNot { effectiveFilter.shouldExclude(it.user) }
-            // Username breaks ties so equal scores keep a stable order between runs (td-010).
+            // Username breaks ties so equal scores keep a stable order between runs.
             .sortedWith(compareByDescending<ReviewLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         // Assign positions
@@ -641,7 +641,7 @@ class GetReviewLeaderboard(
                 buildEntryFromStats(sliceStats, sliceMrCount, sliceAuthorCount, windowEnd)
             }
             .filter { it.stats.approves > 0 || it.stats.threads > 0 || it.stats.comments > 0 }
-            // Username breaks ties so equal scores keep a stable order between runs (td-010).
+            // Username breaks ties so equal scores keep a stable order between runs.
             .sortedWith(compareByDescending<ReviewLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
     }
 

@@ -901,8 +901,8 @@ class GenerateUserStatsHtml {
                     // windows. See ActivityType.countsTowardDailyTotal.
                     ?.filter { it.key.countsTowardDailyTotal }
                     // Enum order breaks count ties, otherwise a day with one merge and one
-                    // open renders in a different order on every run (same class of bug as
-                    // td-010) and the output stops being comparable.
+                    // open renders in a different order on every run and the output stops
+                    // being comparable.
                     ?.sortedWith(compareByDescending<Map.Entry<ActivityType, Int>> { it.value }.thenBy { it.key.ordinal })
                     ?.joinToString("\\n") { (type, typeCount) -> "${activityTypeLabel(type)}: $typeCount" }
                     .orEmpty()

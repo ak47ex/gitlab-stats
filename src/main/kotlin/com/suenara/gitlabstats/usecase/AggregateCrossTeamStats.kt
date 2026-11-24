@@ -249,7 +249,7 @@ class AggregateCrossTeamStats(
                 User(id = userId, username = "unknown", name = "Unknown", state = "active", avatarUrl = "", webUrl = "")
             }
             buildLeaderboardEntry(user, builder, totalMrCount, totalAuthorCount, periodEnd, projectId, projectName)
-            // Username breaks ties so equal scores stay in a stable order (td-010).
+            // Username breaks ties so equal scores stay in a stable order.
         }.sortedWith(compareByDescending<CrossTeamLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         return ProjectStatsResult(
@@ -430,7 +430,7 @@ class AggregateCrossTeamStats(
                     raw.flatMap { it.datedSelfResolveDelays.map { d -> d.duration } }
                 )
             )
-            // Username breaks ties so equal scores stay in a stable order (td-010).
+            // Username breaks ties so equal scores stay in a stable order.
         }.sortedWith(compareByDescending<CrossTeamLeaderboardEntry> { it.engagementScore }.thenBy { it.user.username })
 
         // Assign positions
@@ -475,7 +475,7 @@ class AggregateCrossTeamStats(
                 avgStreak = avgStreak,
                 activeReviewers = stats.entries.size
             )
-            // Team name breaks ties so equal scores stay in a stable order (td-010).
+            // Team name breaks ties so equal scores stay in a stable order.
         }.sortedWith(compareByDescending<TeamComparisonStats> { it.teamScore }.thenBy { it.projectName })
     }
 

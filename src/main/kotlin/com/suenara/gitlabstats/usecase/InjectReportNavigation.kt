@@ -36,7 +36,7 @@ class InjectReportNavigation {
         // Sort project groups and reports within them deterministically - registry order
         // comes from a ConcurrentHashMap and is not stable across runs, and the plan
         // explicitly calls out non-deterministic report ordering as a recurring bug
-        // (td-010/td-011). "Cross-Team" always sorts last, everything else alphabetically.
+        // (td-011). "Cross-Team" always sorts last, everything else alphabetically.
         val sortedGroups = grouped.toSortedMap(compareBy { if (it == "Cross-Team") "￿" else it })
             .mapValues { (_, reports) ->
                 reports

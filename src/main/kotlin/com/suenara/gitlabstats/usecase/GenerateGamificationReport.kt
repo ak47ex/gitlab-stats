@@ -121,7 +121,7 @@ class GenerateGamificationReport {
         // from the per-slice maps computed once in [invoke].
         val sliceSections = slices.joinToString("\n") { slice ->
             val userXps = xpsBySlice.getValue(slice)
-            // Username breaks ties so players with equal XP keep a stable order (td-010).
+            // Username breaks ties so players with equal XP keep a stable order.
             val sortedStats = slice.stats.sortedWith(
                 compareByDescending<GetFullUserStats.UserFullStats> { userXps[it]?.xp ?: 0L }
                     .thenBy { it.user.username }
@@ -628,7 +628,7 @@ class GenerateGamificationReport {
         val quests = questStatus?.quests.orEmpty()
         // Group by period, then sort within a group by remaining progress (closest to
         // completion first) - so a page with 10+ quests doesn't need scanning to find what
-        // is almost done. Quest id breaks ties for a reproducible order (td-010 pattern).
+        // is almost done. Quest id breaks ties for a reproducible order.
         val questsByPeriod = quests
             .groupBy { it.quest.period }
             .toSortedMap(compareBy { it.ordinal })

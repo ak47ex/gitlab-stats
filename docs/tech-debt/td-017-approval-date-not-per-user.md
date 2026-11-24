@@ -5,7 +5,7 @@ module: usecase
 tags: [reliability]
 priority: "🟡"
 found: 2026-08-05
-task: "починка четырёх невыдаваемых бейджей (приоритет 3 плана)"
+task: "починка четырёх невыдаваемых бейджей"
 status: open
 originSessionId: "c3c42ee1-9889-4fef-aac4-74e829766695"
 ---
