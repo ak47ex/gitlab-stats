@@ -1,5 +1,6 @@
 package com.suenara.gitlabstats.repository.mergerequest
 
+import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.storage.*
 import io.objectbox.kotlin.boxFor
@@ -96,7 +97,9 @@ class MergeRequestLocalSource private constructor(
         val mrJson = try {
             json.encodeToString(mr)
         } catch (e: Exception) {
-            return // Can't serialize, skip caching
+            // Can't serialize, skip caching
+            L.warn("MR cache: skipping mr=${mr.id} project=${mr.projectId}, serialization failed: ${e.message}")
+            return
         }
 
         store.callInTx {
@@ -132,9 +135,13 @@ class MergeRequestLocalSource private constructor(
     }
 
     /**
-     * Batch caching of full MR data as JSON: caches all not-yet-cached MRs
-     * with a single query for the existing keys and a single write tx, instead
-     * of one write tx per MR. Thread-safe: uses ObjectBox callInTx for atomicity.
+     * Batch caching of full MR data as JSON: a read tx first collects the
+     * keys already cached, so JSON encoding is paid only for cache misses
+     * (merged MRs are immutable and cached forever - on a warm cache almost
+     * the whole list would be encoded in vain otherwise), and a single write
+     * tx persists all new entries. Thread-safe: uses ObjectBox callInTx,
+     * with a cheap re-check of the keys inside the tx to keep the
+     * put-if-absent semantics atomic.
      * MRs that fail serialization are skipped.
      * MRs already cached are left untouched, so MRs that were cached with
      * changes data are not overwritten.
@@ -142,32 +149,50 @@ class MergeRequestLocalSource private constructor(
     fun putMrsToCacheIfAbsent(mrs: List<MergeRequest>) {
         if (mrs.isEmpty()) return
 
-        // JSON is encoded outside the tx, see putMrToCache.
-        val encoded = mrs.mapNotNull { mr ->
+        val distinct = mrs.distinctBy { MergeRequestCache.createKey(it.projectId, it.id) }
+        val keys = distinct.map { MergeRequestCache.createKey(it.projectId, it.id) }.toTypedArray()
+
+        val existing = store.callInReadTx {
+            mrCacheStore.query(MergeRequestCache_.compositeKey.oneOf(keys))
+                .build()
+                .use { it.find() }
+                .mapTo(HashSet()) { it.compositeKey }
+        }
+
+        // JSON is encoded outside the tx, see putMrToCache. Only cache misses
+        // are encoded.
+        val encoded = distinct.mapNotNull { mr ->
+            if (MergeRequestCache.createKey(mr.projectId, mr.id) in existing) return@mapNotNull null
+
             try {
                 mr to json.encodeToString(mr)
             } catch (e: Exception) {
-                null // Can't serialize, skip caching
+                // Can't serialize, skip caching
+                L.warn("MR cache: skipping mr=${mr.id} project=${mr.projectId}, serialization failed: ${e.message}")
+                null
             }
-        }.distinctBy { (mr, _) -> MergeRequestCache.createKey(mr.projectId, mr.id) }
+        }
 
         if (encoded.isEmpty()) return
 
         val now = System.currentTimeMillis()
 
         store.callInTx {
-            val keys = encoded.map { (mr, _) ->
+            // Re-check the keys inside the write tx: entries may have been
+            // cached by another thread between the read tx above and here.
+            // Existing entries are left untouched.
+            val txKeys = encoded.map { (mr, _) ->
                 MergeRequestCache.createKey(mr.projectId, mr.id)
             }.toTypedArray()
 
-            val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.oneOf(keys))
+            val rechecked = mrCacheStore.query(MergeRequestCache_.compositeKey.oneOf(txKeys))
                 .build()
                 .use { it.find() }
                 .mapTo(HashSet()) { it.compositeKey }
 
             val newEntries = encoded.mapNotNull { (mr, mrJson) ->
                 val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
-                if (compositeKey in existing) return@mapNotNull null
+                if (compositeKey in rechecked) return@mapNotNull null
 
                 MergeRequestCache(
                     compositeKey = compositeKey,
