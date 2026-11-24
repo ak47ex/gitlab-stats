@@ -59,23 +59,25 @@ suspend fun main(args: Array<String>) {
 
     // Run all actions except build_site in parallel
     var failedActions = 0
-    if (otherActions.isNotEmpty()) {
-        L.info("Running ${otherActions.size} report actions...")
-        failedActions += runBatch(actionController, otherActions)
+    try {
+        if (otherActions.isNotEmpty()) {
+            L.info("Running ${otherActions.size} report actions...")
+            failedActions += runBatch(actionController, otherActions)
+        }
+
+        // Save report registry before building site
+        reportRegistry.saveToFile(File("reports/.registry.json"))
+
+        // Run build_site actions sequentially after all reports are done
+        if (buildSiteActions.isNotEmpty()) {
+            L.info("Running site builder...")
+            failedActions += runBatch(actionController, buildSiteActions)
+        }
+    } finally {
+        // Release native ObjectBox resources deterministically instead of leaving them
+        // to the JVM finalizer, which closes them from a foreign thread.
+        com.suenara.gitlabstats.storage.Box.closeIfOpened()
     }
-
-    // Save report registry before building site
-    reportRegistry.saveToFile(File("reports/.registry.json"))
-
-    // Run build_site actions sequentially after all reports are done
-    if (buildSiteActions.isNotEmpty()) {
-        L.info("Running site builder...")
-        failedActions += runBatch(actionController, buildSiteActions)
-    }
-
-    // Release native ObjectBox resources deterministically instead of leaving them
-    // to the JVM finalizer, which closes them from a foreign thread.
-    com.suenara.gitlabstats.storage.Box.store.close()
 
     if (failedActions > 0) {
         // Failures are isolated so the rest of the batch still produces output, which

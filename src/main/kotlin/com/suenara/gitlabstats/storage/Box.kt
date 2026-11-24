@@ -18,11 +18,26 @@ object Box {
     // mid-run. ObjectBox docs recommend raising max readers for many-threaded apps.
     private const val MAX_READERS = 512
 
-    val store: io.objectbox.BoxStore = MyObjectBox.builder()
-        .name("gitlab-db")
-        .maxSizeInKByte(MAX_DB_SIZE_KB)
-        .maxReaders(MAX_READERS)
-        .build()
+    // The store is built lazily on first access rather than at object initialization:
+    // Kotlin initializes an object fully on access to any of its members, so an eager `val`
+    // here would open the database even in runs that never touch it (e.g. a finally block
+    // that just closes the store).
+    private var storeField: io.objectbox.BoxStore? = null
+
+    val store: io.objectbox.BoxStore
+        get() = storeField ?: MyObjectBox.builder()
+            .name("gitlab-db")
+            .maxSizeInKByte(MAX_DB_SIZE_KB)
+            .maxReaders(MAX_READERS)
+            .build()
+            .also { storeField = it }
+
+    // Closes the store only if it was actually opened; must not force the lazy
+    // initialization above, otherwise a closing call would create the database
+    // connection it is meant to release.
+    fun closeIfOpened() {
+        storeField?.close()
+    }
 
     fun userStore(): io.objectbox.Box<UserData> = store.boxFor()
 
