@@ -48,7 +48,7 @@ object AvatarHtml {
                 // The fallback goes through data-fallback + the shared handler (see
                 // ReportScripts.AVATAR_FALLBACK_JS) instead of an inline onerror: an
                 // inline JS string would need double-context escaping (JS inside an
-                // HTML attribute), which is exactly what once broke here (former td-006).
+                // HTML attribute), which is exactly what once broke here.
                 """<img src="data:$mimeType;base64,$base64" alt="$safeInitials" data-fallback="$safeInitials"/>"""
             } else {
                 safeInitials
