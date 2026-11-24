@@ -238,8 +238,6 @@ class MergeRequestRepository(
      */
     private fun cacheMergeRequests(mrs: List<MergeRequest>) {
         val source = localSource ?: return
-        // Non-opened MRs only: opened ones get cached with changes data
-        // via getWithChanges and must not be overwritten here.
         source.putMrsToCacheIfAbsent(
             mrs.filter { mr -> mr.state != MergeRequest.State.OPENED }
         )
