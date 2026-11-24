@@ -5,14 +5,14 @@ module: docs
 tags: [cleanup]
 priority: "🟢"
 found: 2026-11-24
-task: "ревью коммита 5f645ce (Track the tech debt queue in the repository); находка docs-reviewer"
+task: "ревью коммита 5f645ce (Track the tech debt queue in the repository)"
 status: open
 originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 ---
 
 ## Проблема
 
-12 упоминаний плана `warm-yawning-kazoo.md` (с внутренней нумерацией «priority 1.3» - «3.3»)
+13 упоминаний плана `warm-yawning-kazoo.md` (с внутренней нумерацией «priority 1.3» - «3.3»)
 стоят в KDoc и комментариях 11 файлов src. План - артефакт authoring-флоу, он лежит вне
 репозитория (agent-results), в git его нет. Для читателя клона и любой сессии в worktree
 ссылки не раскрываются: ни файл, ни «priority 3.2», который комментарий якобы цитирует.
@@ -33,13 +33,16 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 - src/main/kotlin/com/suenara/gitlabstats/usecase/InjectReportNavigation.kt:20
 - src/main/kotlin/com/suenara/gitlabstats/usecase/html/HtmlEscaping.kt:9
 - src/main/kotlin/com/suenara/gitlabstats/usecase/html/ReportScripts.kt:8
-- src/main/kotlin/com/suenara/gitlabstats/usecase/html/ReportStyles.kt:9
+- src/main/kotlin/com/suenara/gitlabstats/usecase/html/ReportStyles.kt:9,15
 
 ## Предлагаемое решение
 
 В каждом месте убрать указатель на план, оставив требование, которое комментарий
 передаёт, словами («plan warm-yawning-kazoo.md, priority 3.2» -> суть требования,
-уже написанная рядом, без ссылки). Механическая правка KDoc по всему src -
+уже написанная рядом, без ссылки). При фиксе чистить весь KDoc-блок или комментарий
+целиком, а не только перечисленные строки: часть упоминаний - безымянные «priority N.N»
+рядом с именованными (ReportStyles.kt:15, GenerateUserStatsHtml.kt:50) и в перечень
+по отдельным строкам не входят. Механическая правка KDoc по всему src -
 отдельный коммит, не влезающий в документационные задачи очереди, отсюда запись.
 
 ## Риски если не исправить
