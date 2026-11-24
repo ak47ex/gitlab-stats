@@ -43,4 +43,10 @@ class ProjectLocalSource private constructor(
         val data = mapper.dataFromProject(item)
         store.callInTx { projectStorage.put(data) }
     }
+
+    override suspend fun putAll(items: List<Project>) {
+        if (items.isEmpty()) return
+        val data = items.map(mapper::dataFromProject)
+        store.callInTx { projectStorage.put(data) }
+    }
 }

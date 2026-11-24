@@ -45,6 +45,12 @@ class UserLocalSource private constructor(
         store.callInTx { userStorage.put(data) }
     }
 
+    override suspend fun putAll(items: List<User>) {
+        if (items.isEmpty()) return
+        val data = items.map(mapper::dataFromUser)
+        store.callInTx { userStorage.put(data) }
+    }
+
     override suspend fun find(query: String): List<User> {
         return store.callInReadTx {
             userStorage.query(UserData_.username.contains(query).or(UserData_.name.contains(query)))

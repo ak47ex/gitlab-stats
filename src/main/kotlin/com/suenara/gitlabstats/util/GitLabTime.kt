@@ -8,9 +8,8 @@ import java.time.format.DateTimeFormatter
  * Wall-clock parsing rule for GitLab timestamps (notes, MRs, approvals) in the report
  * pipelines (GetReviewLeaderboard, AggregateCrossTeamStats, ReviewerMetrics).
  *
- * Known exceptions: the storage layer (MergeRequestLocalSource) intentionally keeps
- * its own epoch-millis parsing for ObjectBox (instant semantics); GetFullUserStats and
- * WriteMergeRequestsToFile still parse locally - see td-027 for migrating them.
+ * Known exceptions: GetFullUserStats and WriteMergeRequestsToFile still parse
+ * locally - see td-027 for migrating them.
  *
  * [parseDateTime] keeps the wall-clock value of the API response and DISCARDS the
  * offset (GitLab answers in UTC, "...Z" suffix) - so every "hour" derived from these

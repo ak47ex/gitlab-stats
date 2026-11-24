@@ -20,23 +20,31 @@ class UserRepository(
     }
 
     suspend fun getAll(): List<User> {
-        return remoteDataSource.getAll().onEach { localDataSource.put(it) }
+        val users = remoteDataSource.getAll()
+        localDataSource.putAll(users)
+        return users
     }
 
     suspend fun find(query: String): List<User> {
         val localResult = localDataSource.find(query)
         return if (localResult.none { it.name.equals(query, true) || it.username.equals(query, true) }) {
-            remoteDataSource.find(query).onEach { localDataSource.put(it) }
+            val users = remoteDataSource.find(query)
+            localDataSource.putAll(users)
+            users
         } else {
             localResult
         }
     }
 
     suspend fun getProjectMembers(projectId: Long): List<User> {
-        return remoteDataSource.getProjectMembers(projectId).onEach { localDataSource.put(it) }
+        val users = remoteDataSource.getProjectMembers(projectId)
+        localDataSource.putAll(users)
+        return users
     }
 
     suspend fun getGroupMembers(groupId: Long): List<User> {
-        return remoteDataSource.getGroupMembers(groupId).onEach { localDataSource.put(it) }
+        val users = remoteDataSource.getGroupMembers(groupId)
+        localDataSource.putAll(users)
+        return users
     }
 }

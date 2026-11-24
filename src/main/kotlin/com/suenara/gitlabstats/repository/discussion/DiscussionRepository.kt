@@ -1,8 +1,8 @@
 package com.suenara.gitlabstats.repository.discussion
 
 class DiscussionRepository(
-    val remoteSource: DiscussionRemoteSource,
-    val localSource: DiscussionLocalSource? = null
+    private val remoteSource: DiscussionRemoteSource,
+    private val localSource: DiscussionLocalSource? = null
 ) {
     suspend fun getMrDiscussions(projectId: Long, mergeRequestIid: Long, mrState: String = "merged"): List<com.suenara.gitlabstats.model.Discussion> {
         // Try to get from cache first

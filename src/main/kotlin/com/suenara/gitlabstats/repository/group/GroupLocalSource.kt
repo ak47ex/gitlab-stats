@@ -43,4 +43,10 @@ class GroupLocalSource private constructor(
         val data = mapper.dataFromGroup(item)
         store.callInTx { groupStorage.put(data) }
     }
+
+    override suspend fun putAll(items: List<Group>) {
+        if (items.isEmpty()) return
+        val data = items.map(mapper::dataFromGroup)
+        store.callInTx { groupStorage.put(data) }
+    }
 }

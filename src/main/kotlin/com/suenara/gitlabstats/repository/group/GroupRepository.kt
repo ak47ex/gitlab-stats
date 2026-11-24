@@ -9,7 +9,9 @@ class GroupRepository(
     private val remoteDataSource: ExtendedDataSource<Group>,
 ){
     suspend fun getAll(): List<Group> {
-        return remoteDataSource.getAll().onEach { localDataSource.put(it) }
+        val groups = remoteDataSource.getAll()
+        localDataSource.putAll(groups)
+        return groups
     }
 
     suspend fun getById(id: Long): Group {
@@ -26,6 +28,8 @@ class GroupRepository(
     }
 
     suspend fun find(name: String): List<Group> {
-        return remoteDataSource.find(name).onEach { localDataSource.put(it) }.sortedByDescending { name == it.name }
+        val groups = remoteDataSource.find(name)
+        localDataSource.putAll(groups)
+        return groups.sortedByDescending { name == it.name }
     }
 }

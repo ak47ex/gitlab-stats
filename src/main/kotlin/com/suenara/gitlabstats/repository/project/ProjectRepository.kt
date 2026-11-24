@@ -9,7 +9,9 @@ class ProjectRepository(
     private val remoteDataSource: ExtendedDataSource<Project>,
 ){
     suspend fun getAll(): List<Project> {
-        return remoteDataSource.getAll().onEach { localDataSource.put(it) }
+        val projects = remoteDataSource.getAll()
+        localDataSource.putAll(projects)
+        return projects
     }
 
     suspend fun getById(id: Long): Project {
@@ -26,6 +28,8 @@ class ProjectRepository(
     }
 
     suspend fun find(name: String): List<Project> {
-        return remoteDataSource.find(name).onEach { localDataSource.put(it) }.sortedByDescending { name == it.name }
+        val projects = remoteDataSource.find(name)
+        localDataSource.putAll(projects)
+        return projects.sortedByDescending { name == it.name }
     }
 }

@@ -90,15 +90,18 @@ class MergeRequestLocalSource private constructor(
      * Cache full MR data as JSON.
      */
     fun putMrToCache(mr: MergeRequest) {
+        // JSON is encoded outside the write tx: encoding holds the global
+        // ObjectBox write-lock for the whole serialization (the read path
+        // already keeps decode out of its tx for the same reason).
+        val mrJson = try {
+            json.encodeToString(mr)
+        } catch (e: Exception) {
+            return // Can't serialize, skip caching
+        }
+
         store.callInTx {
             val now = System.currentTimeMillis()
             val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
-
-            val mrJson = try {
-                json.encodeToString(mr)
-            } catch (e: Exception) {
-                return@callInTx // Can't serialize, skip caching
-            }
 
             val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
                 .build()
@@ -129,27 +132,44 @@ class MergeRequestLocalSource private constructor(
     }
 
     /**
-     * Cache full MR data as JSON only if not already cached.
-     * Used by getAll() to avoid overwriting MRs that were cached with changes data.
-     * Thread-safe: uses ObjectBox callInTx for atomicity.
+     * Batch caching of full MR data as JSON: caches all not-yet-cached MRs
+     * with a single query for the existing keys and a single write tx, instead
+     * of one write tx per MR. Thread-safe: uses ObjectBox callInTx for atomicity.
+     * MRs that fail serialization are skipped.
+     * MRs already cached are left untouched, so MRs that were cached with
+     * changes data are not overwritten.
      */
-    fun putMrToCacheIfAbsent(mr: MergeRequest) {
+    fun putMrsToCacheIfAbsent(mrs: List<MergeRequest>) {
+        if (mrs.isEmpty()) return
+
+        // JSON is encoded outside the tx, see putMrToCache.
+        val encoded = mrs.mapNotNull { mr ->
+            try {
+                mr to json.encodeToString(mr)
+            } catch (e: Exception) {
+                null // Can't serialize, skip caching
+            }
+        }.distinctBy { (mr, _) -> MergeRequestCache.createKey(mr.projectId, mr.id) }
+
+        if (encoded.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+
         store.callInTx {
-            val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
-            val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.equal(compositeKey))
+            val keys = encoded.map { (mr, _) ->
+                MergeRequestCache.createKey(mr.projectId, mr.id)
+            }.toTypedArray()
+
+            val existing = mrCacheStore.query(MergeRequestCache_.compositeKey.oneOf(keys))
                 .build()
-                .use { it.findUnique() }
+                .use { it.find() }
+                .mapTo(HashSet()) { it.compositeKey }
 
-            if (existing == null) {
-                // Not cached, add it
-                val now = System.currentTimeMillis()
-                val mrJson = try {
-                    json.encodeToString(mr)
-                } catch (e: Exception) {
-                    return@callInTx // Can't serialize, skip caching
-                }
+            val newEntries = encoded.mapNotNull { (mr, mrJson) ->
+                val compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id)
+                if (compositeKey in existing) return@mapNotNull null
 
-                val cacheEntry = MergeRequestCache(
+                MergeRequestCache(
                     compositeKey = compositeKey,
                     mrId = mr.id,
                     projectId = mr.projectId,
@@ -159,8 +179,10 @@ class MergeRequestLocalSource private constructor(
                     mrJson = mrJson,
                     cachedAt = now
                 )
+            }
 
-                mrCacheStore.put(cacheEntry)
+            if (newEntries.isNotEmpty()) {
+                mrCacheStore.put(newEntries)
             }
         }
     }

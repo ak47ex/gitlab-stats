@@ -5,9 +5,9 @@ import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
 
 class MergeRequestRepository(
-    val remoteSource: MergeRequestRemoteSource,
-    val localSource: MergeRequestLocalSource? = null,
-    val approvalLocalSource: ApprovalLocalSource? = null
+    private val remoteSource: MergeRequestRemoteSource,
+    private val localSource: MergeRequestLocalSource? = null,
+    private val approvalLocalSource: ApprovalLocalSource? = null
 ) {
 
     /**
@@ -231,16 +231,15 @@ class MergeRequestRepository(
     }
 
     /**
-     * Cache multiple MRs.
+     * Cache multiple MRs in a single write tx.
      * Only caches MRs without changes data to avoid overwriting MRs that were cached with changes.
      */
     private fun cacheMergeRequests(mrs: List<MergeRequest>) {
-        mrs.forEach { mr ->
-            if (mr.state != MergeRequest.State.OPENED) {
-                // Only cache if this MR doesn't have changes data
-                // (to avoid overwriting MRs that were cached after getWithChanges)
-                localSource?.putMrToCacheIfAbsent(mr)
-            }
-        }
+        val source = localSource ?: return
+        // Only cache if this MR doesn't have changes data
+        // (to avoid overwriting MRs that were cached after getWithChanges)
+        source.putMrsToCacheIfAbsent(
+            mrs.filter { mr -> mr.state != MergeRequest.State.OPENED }
+        )
     }
 }
