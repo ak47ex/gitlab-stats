@@ -216,14 +216,6 @@ class MergeRequestRepository(
     }
 
     /**
-     * Cache MR data after fetching from remote.
-     * Call this after fetching MR with changes.
-     */
-    fun cacheMr(mr: MergeRequest, locAdded: Long = 0, locDeleted: Long = 0) {
-        localSource?.put(mr, locAdded, locDeleted)
-    }
-
-    /**
      * Try to get MRs from cache.
      * Returns null if cache miss or error.
      */

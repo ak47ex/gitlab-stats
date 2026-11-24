@@ -3,7 +3,7 @@ package com.suenara.gitlabstats.repository.user
 import com.suenara.gitlabstats.model.User
 
 class UserRepository(
-    private val localDataSource: UserDataSource,
+    private val localDataSource: UserCacheSource,
     private val remoteDataSource: UserDataSource,
 ) {
     suspend fun getUser(id: Long): User {

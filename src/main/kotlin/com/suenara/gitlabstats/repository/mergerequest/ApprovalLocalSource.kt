@@ -98,18 +98,6 @@ class ApprovalLocalSource private constructor(
     }
 
     /**
-     * Check if approvals are cached for an MR.
-     */
-    fun hasApprovals(projectId: Long, mrId: Long): Boolean {
-        return store.callInReadTx {
-            val compositeKey = MrApprovalCache.createKey(projectId, mrId)
-            cacheStore.query(MrApprovalCache_.compositeKey.equal(compositeKey))
-                .build()
-                .use { it.count() } > 0
-        }
-    }
-
-    /**
      * Check if cached data is still valid.
      * Merged/closed MRs: always valid (immutable)
      * Opened MRs: valid within TTL
@@ -123,15 +111,6 @@ class ApprovalLocalSource private constructor(
                 now - cachedData.cachedAt < openedMrTtlMs
             }
             else -> false
-        }
-    }
-
-    /**
-     * Clear all cached approvals.
-     */
-    fun clearAll() {
-        store.callInTx {
-            cacheStore.removeAll()
         }
     }
 

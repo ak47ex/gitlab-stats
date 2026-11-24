@@ -2,9 +2,10 @@ package com.suenara.gitlabstats.repository.group
 
 import com.suenara.gitlabstats.model.Group
 import com.suenara.gitlabstats.repository.ExtendedDataSource
+import com.suenara.gitlabstats.repository.LocalCacheSource
 
 class GroupRepository(
-    private val localDataSource: ExtendedDataSource<Group>,
+    private val localDataSource: LocalCacheSource<Group>,
     private val remoteDataSource: ExtendedDataSource<Group>,
 ){
     suspend fun getAll(): List<Group> {

@@ -105,18 +105,6 @@ class DiscussionLocalSource private constructor(
     }
 
     /**
-     * Check if discussions are cached for an MR.
-     */
-    fun hasDiscussions(projectId: Long, mrId: Long): Boolean {
-        return store.callInReadTx {
-            val compositeKey = MrDiscussionsCache.createKey(projectId, mrId)
-            cacheStore.query(MrDiscussionsCache_.compositeKey.equal(compositeKey))
-                .build()
-                .use { it.count() } > 0
-        }
-    }
-
-    /**
      * Check if cached data is still valid.
      * Merged/closed MRs: always valid (immutable)
      * Opened MRs: valid within TTL
@@ -130,15 +118,6 @@ class DiscussionLocalSource private constructor(
                 now - cachedData.cachedAt < openedMrTtlMs
             }
             else -> false
-        }
-    }
-
-    /**
-     * Clear all cached discussions.
-     */
-    fun clearAll() {
-        store.callInTx {
-            cacheStore.removeAll()
         }
     }
 

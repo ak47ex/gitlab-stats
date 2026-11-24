@@ -23,7 +23,7 @@ class UserLocalSource private constructor(
     private val store: io.objectbox.BoxStore,
     private val userStorage: Box<UserData>,
     private val mapper: UserDataMapper
-) : UserDataSource {
+) : UserCacheSource {
 
     companion object {
         fun create(): UserLocalSource {
@@ -34,10 +34,6 @@ class UserLocalSource private constructor(
                 mapper = UserDataMapper()
             )
         }
-    }
-
-    override suspend fun getAll(): List<User> {
-        return store.callInReadTx { userStorage.all }.map(mapper::userFromData)
     }
 
     override suspend fun getById(id: Long): User? {
@@ -56,8 +52,4 @@ class UserLocalSource private constructor(
                 .use { it.find() }
         }.map(mapper::userFromData)
     }
-
-    override suspend fun getProjectMembers(projectId: Long): List<User> = emptyList()
-
-    override suspend fun getGroupMembers(groupId: Long): List<User> = emptyList()
 }
