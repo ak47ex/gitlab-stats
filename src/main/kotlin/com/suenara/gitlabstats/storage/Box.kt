@@ -21,22 +21,27 @@ object Box {
     // The store is built lazily on first access rather than at object initialization:
     // Kotlin initializes an object fully on access to any of its members, so an eager `val`
     // here would open the database even in runs that never touch it (e.g. a finally block
-    // that just closes the store).
-    private var storeField: io.objectbox.BoxStore? = null
-
-    val store: io.objectbox.BoxStore
-        get() = storeField ?: MyObjectBox.builder()
+    // that just closes the store). The `lazy` delegate is synchronized by default, which
+    // matters because the first access is concurrent by design: ActionController fans
+    // actions out in parallel and each one builds repositories that reach this getter
+    // within the first milliseconds. A hand-rolled check-then-act here would race and
+    // open several BoxStore instances on the same database, leaking all but one.
+    private val storeDelegate = lazy {
+        MyObjectBox.builder()
             .name("gitlab-db")
             .maxSizeInKByte(MAX_DB_SIZE_KB)
             .maxReaders(MAX_READERS)
             .build()
-            .also { storeField = it }
+    }
 
-    // Closes the store only if it was actually opened; must not force the lazy
-    // initialization above, otherwise a closing call would create the database
-    // connection it is meant to release.
+    val store: io.objectbox.BoxStore
+        get() = storeDelegate.value
+
+    // Closes the store only if it was actually opened; `isInitialized()` does not force
+    // the lazy computation, so a closing call never creates the database connection
+    // it is meant to release.
     fun closeIfOpened() {
-        storeField?.close()
+        if (storeDelegate.isInitialized()) storeDelegate.value.close()
     }
 
     fun userStore(): io.objectbox.Box<UserData> = store.boxFor()
