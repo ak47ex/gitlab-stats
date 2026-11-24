@@ -73,6 +73,10 @@ suspend fun main(args: Array<String>) {
         failedActions += runBatch(actionController, buildSiteActions)
     }
 
+    // Release native ObjectBox resources deterministically instead of leaving them
+    // to the JVM finalizer, which closes them from a foreign thread.
+    com.suenara.gitlabstats.storage.Box.store.close()
+
     if (failedActions > 0) {
         // Failures are isolated so the rest of the batch still produces output, which
         // means a partial run is indistinguishable from a complete one unless the exit
