@@ -16,6 +16,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
@@ -150,29 +153,51 @@ class GitlabApi(
     }
 
     private class RequestImpl(val api: GitlabApi, val httpRequest: HttpRequest) : Request {
-        override suspend fun execute(): Response = api.rateLimiter.withLimit {
+        override suspend fun execute(): Response {
             var remainingRetries = MAX_RETRIES
 
             // Единый путь ретрая: декремент + лог + backoff. false - попытки исчерпаны.
-            suspend fun scheduleRetry(message: String): Boolean {
+            suspend fun scheduleRetry(message: String, backoffMillis: Long? = null): Boolean {
                 if (remainingRetries <= 0) return false
                 remainingRetries--
                 L.warn("$message (${MAX_RETRIES - remainingRetries}/$MAX_RETRIES): ${httpRequest.uri()}")
-                delay(Random.nextLong(100, 1000))
+                delay(backoffMillis ?: Random.nextLong(100, 1000))
                 return true
             }
 
             while (true) {
                 try {
-                    // withTimeout покрывает весь обмен, включая чтение тела ответа:
-                    // HttpRequest.timeout() ограничивает только фазу заголовков, а
-                    // зависшее тело ответа им не ловится. runInterruptible обязателен -
-                    // прерывание потока единственный способ прервать client.send().
-                    val result = withTimeout(api.requestTimeout.toMillis()) {
-                        runInterruptible(Dispatchers.IO) { api.execute(httpRequest) }
+                    // One rate-limit permit per physical attempt: a retry chain of up to
+                    // MAX_RETRIES + 1 requests must not multiply the load on the server
+                    // under a single permit.
+                    val result = api.rateLimiter.withLimit {
+                        // withTimeout покрывает весь обмен, включая чтение тела ответа:
+                        // HttpRequest.timeout() ограничивает только фазу заголовков, а
+                        // зависшее тело ответа им не ловится. runInterruptible обязателен -
+                        // прерывание потока единственный способ прервать client.send().
+                        withTimeout(api.requestTimeout.toMillis()) {
+                            runInterruptible(Dispatchers.IO) { api.execute(httpRequest) }
+                        }
                     }
-                    if (result.code == 200 || !scheduleRetry("Request failed with HTTP ${result.code}")) {
-                        return@withLimit result
+                    when {
+                        result.code == 200 -> return result
+                        // Transient failures: the same request may still succeed later.
+                        // 429 comes with a server-provided delay (Retry-After).
+                        result.code == 429 -> {
+                            val backoff = retryAfterMillis(result)
+                            if (!scheduleRetry("Rate limited with HTTP 429", backoff)) {
+                                return result
+                            }
+                        }
+                        result.code >= 500 -> {
+                            if (!scheduleRetry("Request failed with HTTP ${result.code}")) {
+                                return result
+                            }
+                        }
+                        // Permanent failures (4xx other than 429, unexpected 3xx):
+                        // repeating the identical request can never turn them into a
+                        // success, so they go straight back to the caller.
+                        else -> return result
                     }
                 } catch (e: TimeoutCancellationException) {
                     // Дедлайн withTimeout. Сначала отсекаем внешнюю отмену корутины -
@@ -196,8 +221,25 @@ class GitlabApi(
             throw IllegalStateException("Should not reach here")
         }
 
+        // Retry-After is either delay-seconds or an HTTP-date (RFC 7231, section 7.1.3).
+        // Returns null when the header is missing or unparsable, so the caller falls
+        // back to random backoff. The value is clamped: a date already in the past
+        // means "retry now", and an absurdly large value must not park the job for hours.
+        private fun retryAfterMillis(response: Response): Long? {
+            val header = response.headers()["Retry-After"]?.firstOrNull()?.trim() ?: return null
+            val millis = header.toLongOrNull()?.let { seconds -> seconds * 1000 }
+                ?: runCatching {
+                    Duration.between(Instant.now(), ZonedDateTime.parse(header, RFC_1123_DATE_TIME).toInstant()).toMillis()
+                }.getOrNull()
+                ?: return null
+            return millis.coerceIn(0L, MAX_RETRY_AFTER_MILLIS)
+        }
+
         companion object {
             private const val MAX_RETRIES = 3
+
+            // Upper bound for a server-provided Retry-After wait.
+            private const val MAX_RETRY_AFTER_MILLIS = 300_000L
         }
     }
 

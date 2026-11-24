@@ -34,14 +34,30 @@ object Box {
             .build()
     }
 
+    // Set by closeIfOpened() before the underlying store is closed. Volatile so that
+    // a racing getter on another thread sees the closed state without a lock; the
+    // flag deliberately refuses access slightly early (fail-closed) rather than handing
+    // out a store that is being closed underneath.
+    @Volatile
+    private var closed = false
+
     val store: io.objectbox.BoxStore
-        get() = storeDelegate.value
+        get() {
+            // Fail fast with a clear message instead of returning a closed store:
+            // ObjectBox itself only fails later with an obscure native error.
+            check(!closed) { "Box.store accessed after closeIfOpened(); the store is closed" }
+            return storeDelegate.value
+        }
 
     // Closes the store only if it was actually opened; `isInitialized()` does not force
     // the lazy computation, so a closing call never creates the database connection
-    // it is meant to release.
+    // it is meant to release. After this call the object is dead: any further access
+    // to `store` (directly or via the *Store() wrappers) throws immediately.
     fun closeIfOpened() {
-        if (storeDelegate.isInitialized()) storeDelegate.value.close()
+        if (storeDelegate.isInitialized()) {
+            closed = true
+            storeDelegate.value.close()
+        }
     }
 
     fun userStore(): io.objectbox.Box<UserData> = store.boxFor()
