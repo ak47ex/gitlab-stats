@@ -54,7 +54,16 @@ object Box {
     // Closes the store only if it was actually opened; `isInitialized()` does not force
     // the lazy computation, so a closing call never creates the database connection
     // it is meant to release. Holding the storeDelegate monitor also waits out a
-    // concurrent lazy initialization and closes that just-opened store.
+    // concurrent lazy initialization and closes that just-opened store. That works
+    // only because kotlin's default `lazy` (SynchronizedLazyImpl) uses the delegate
+    // object itself as its initializer lock: the monitor taken here and the
+    // initializer's lock are one and the same object, so entering the monitor either
+    // runs the initializer or finds it already completed - there is no state where
+    // initialization is in progress but `isInitialized()` reports false. This is an
+    // implementation detail of stdlib, not part of the `Lazy` contract: a different
+    // thread-safety mode (e.g. lazy(PUBLICATION)) or any change to the internal lock
+    // would break this coordination silently, without a compile error - closeIfOpened()
+    // would skip the close while the getter hands out the just-opened store.
     // If the store was opened, the object is dead after this call: any further access
     // to `store` (directly or via the *Store() wrappers) throws immediately.
     // If it was never opened, this call is a no-op and a later access opens a new
