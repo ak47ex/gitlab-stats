@@ -167,9 +167,9 @@ class GitlabApi(
 
             while (true) {
                 try {
-                    // One rate-limit permit per physical attempt: a retry chain of up to
-                    // MAX_RETRIES + 1 requests must not multiply the load on the server
-                    // under a single permit.
+                    // Один пермит рейт-лимита на каждую физическую попытку: цепочка
+                    // ретраев до MAX_RETRIES + 1 запросов не должна умножать нагрузку
+                    // на сервер под одним пермитом.
                     val result = api.rateLimiter.withLimit {
                         // withTimeout покрывает весь обмен, включая чтение тела ответа:
                         // HttpRequest.timeout() ограничивает только фазу заголовков, а
@@ -181,8 +181,8 @@ class GitlabApi(
                     }
                     when {
                         result.code == 200 -> return result
-                        // Transient failures: the same request may still succeed later.
-                        // 429 comes with a server-provided delay (Retry-After).
+                        // Временные сбои: тот же запрос может позднее пройти.
+                        // 429 приходит с серверной задержкой (Retry-After).
                         result.code == 429 -> {
                             val backoff = retryAfterMillis(result)
                             if (!scheduleRetry("Rate limited with HTTP 429", backoff)) {
@@ -194,9 +194,9 @@ class GitlabApi(
                                 return result
                             }
                         }
-                        // Permanent failures (4xx other than 429, unexpected 3xx):
-                        // repeating the identical request can never turn them into a
-                        // success, so they go straight back to the caller.
+                        // Постоянные сбои (4xx кроме 429, неожиданные 3xx): повтор
+                        // идентичного запроса никогда не превратит их в успех,
+                        // поэтому ответ сразу уходит вызывающему.
                         else -> return result
                     }
                 } catch (e: TimeoutCancellationException) {
@@ -221,13 +221,17 @@ class GitlabApi(
             throw IllegalStateException("Should not reach here")
         }
 
-        // Retry-After is either delay-seconds or an HTTP-date (RFC 7231, section 7.1.3).
-        // Returns null when the header is missing or unparsable, so the caller falls
-        // back to random backoff. The value is clamped: a date already in the past
-        // means "retry now", and an absurdly large value must not park the job for hours.
+        // Retry-After - это либо delay-seconds, либо HTTP-date (RFC 7231, 7.1.3).
+        // Возвращает null при отсутствии или неразбираемом заголовке - вызывающий
+        // откатывается на случайный backoff. Значение клампится: дата в прошлом
+        // означает "retry now", а абсурдно большое значение не должно подвешивать
+        // джобу на часы.
         private fun retryAfterMillis(response: Response): Long? {
             val header = response.headers()["Retry-After"]?.firstOrNull()?.trim() ?: return null
-            val millis = header.toLongOrNull()?.let { seconds -> seconds * 1000 }
+            // Секунды клампим до умножения: при большом значении seconds * 1000
+            // переполняет Long, даёт отрицательное число, и итоговый кламп зажал бы
+            // его в 0 (мгновенный ретрай) вместо верхней границы.
+            val millis = header.toLongOrNull()?.let { seconds -> seconds.coerceIn(0L, MAX_RETRY_AFTER_MILLIS / 1000) * 1000 }
                 ?: runCatching {
                     Duration.between(Instant.now(), ZonedDateTime.parse(header, RFC_1123_DATE_TIME).toInstant()).toMillis()
                 }.getOrNull()
@@ -238,7 +242,7 @@ class GitlabApi(
         companion object {
             private const val MAX_RETRIES = 3
 
-            // Upper bound for a server-provided Retry-After wait.
+            // Верхняя граница ожидания из серверного Retry-After.
             private const val MAX_RETRY_AFTER_MILLIS = 300_000L
         }
     }

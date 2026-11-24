@@ -18,19 +18,23 @@ class RateLimiter(private val requestsPerSecond: Int = 10) {
      * Executes the given block with rate limiting.
      * Uses a semaphore to limit concurrent requests and adds a pacing delay
      * after each request to space them out.
+     *
+     * The pacing delay runs while the permit is still held, so the aggregate
+     * request rate is capped at permits / (rtt + delayMs) rather than growing
+     * with the number of concurrent callers. The delay runs on the successful
+     * path only; when the block throws, pacing is left to the caller's retry
+     * backoff.
      */
     suspend fun <T> withLimit(block: suspend () -> T): T {
         semaphore.acquire()
-        val result = try {
-            block()
+        return try {
+            val result = block()
+            delay(delayMs)
+            result
         } finally {
-            // Release before the pacing delay below: the delay is a suspension point,
-            // and a coroutine cancelled inside it must not leak the permit forever.
+            // Release in finally: a coroutine cancelled during block() or the
+            // pacing delay above must not leak the permit forever.
             semaphore.release()
         }
-        // Pacing delay outside the permit section: throttles the caller's request
-        // loop while the permit is already available to other coroutines.
-        delay(delayMs)
-        return result
     }
 }
