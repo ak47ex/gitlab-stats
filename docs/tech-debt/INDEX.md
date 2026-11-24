@@ -55,4 +55,4 @@
 
 ## Корневой уровень / инфра
 
-- [td-041](td-041-kdoc-plan-refs-unresolvable.md) 🟢 `cleanup` KDoc ссылается на план warm-yawning-kazoo.md вне репозитория (12 упоминаний, приоритеты 1.3-3.3) - не раскрывается ни в клоне, ни в worktree
+- [td-041](td-041-kdoc-plan-refs-unresolvable.md) 🟢 `cleanup` KDoc ссылается на план warm-yawning-kazoo.md вне репозитория (13 упоминаний, приоритеты 1.3-3.3) - не раскрывается ни в клоне, ни в worktree
