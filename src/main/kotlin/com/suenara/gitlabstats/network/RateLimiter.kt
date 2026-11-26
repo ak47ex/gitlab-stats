@@ -8,9 +8,15 @@ import kotlin.math.max
  * Rate limiter for API requests using a simple delay-based approach.
  * Ensures requests are spaced out to prevent hitting API rate limits.
  *
- * @param requestsPerSecond Maximum number of requests allowed per second (default: 10)
+ * @param requestsPerSecond Number of concurrent request permits (default: 30).
+ *   The aggregate request rate is permits / (rtt + delayMs): with the CI
+ *   round-trip of ~400 ms that is about 69 requests per second, which keeps
+ *   a cold full run inside the 5-hour CI limit. At 10 permits the same run
+ *   was capped at ~20 requests per second and took ~5.4 hours. Self-managed
+ *   GitLab instances allow 7200 requests per minute (~120/s) by default and
+ *   usually have rate limits disabled entirely, so 69/s stays well below them.
  */
-class RateLimiter(private val requestsPerSecond: Int = 10) {
+class RateLimiter(private val requestsPerSecond: Int = 30) {
     private val semaphore = Semaphore(requestsPerSecond)
     private val delayMs = max(1000L / requestsPerSecond, 1L)
 

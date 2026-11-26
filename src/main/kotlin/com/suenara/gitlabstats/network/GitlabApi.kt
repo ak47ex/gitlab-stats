@@ -24,8 +24,7 @@ import kotlin.random.Random
 
 class GitlabApi(
     gitlabUrl: String,
-    private val privateToken: String,
-    requestsPerSecond: Int = 10
+    private val privateToken: String
 ) {
 
     private val client: HttpClient = HttpClient.newBuilder()
@@ -33,7 +32,7 @@ class GitlabApi(
         .version(HttpClient.Version.HTTP_2)
         .build()
 
-    private val rateLimiter = RateLimiter(requestsPerSecond)
+    private val rateLimiter = RateLimiter()
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
 
