@@ -44,6 +44,7 @@
 
 - [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит hard rps-кап: семафор+delay дают только конкурентность ~permits/(rtt+delay), не rps
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
+- [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` 429 после исчерпания ретраев возвращается значением и глотается runCatching - отчёт генерируется с неполными per-MR данными
 
 ## storage/
 
