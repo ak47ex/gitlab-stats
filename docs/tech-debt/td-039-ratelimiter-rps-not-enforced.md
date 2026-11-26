@@ -1,6 +1,6 @@
 ---
 id: td-039
-title: RateLimiter не держит заявленный requestsPerSecond - параметр задаёт только конкурентность
+title: RateLimiter не держит hard rps-кап - семафор ограничивает конкурентность, не скорость
 module: network
 tags: [design, performance]
 priority: "🟡"
@@ -12,26 +12,27 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Проблема
 
-Класс называется RateLimiter, KDoc и параметр `requestsPerSecond` обещают "Maximum number
-of requests allowed per second", но семантика другая: семафор на N пермитов ограничивает
-число одновременных in-flight запросов, а pacing-задержка (1000/N мс) тормозит только
-собственный цикл каждого вызывающего. Агрегированная скорость при насыщенном семафоре
-равна N/(rtt + delayMs) - при дефолтах (10 пермитов, rtt ~300 мс) это ~25 rps при
-номинальных 10. Контракт не выполнялся ни до коммита 94b5722, ни после: коммит лишь
-сдвинул фактический потолок (permits/(rtt+delay) -> permits/rtt); регрессия pacing
-устраняется отдельным фиксом (возврат delay под пермит с release в finally), но остаточный
-разрыв "имя обещает rps, код держит конкурентность" остаётся.
+Класс называется RateLimiter, но параметр `permits` (дефолт 30) задаёт только число
+пермитов семафора: это ограничение одновременных in-flight запросов, а не
+requests-per-second. Pacing-задержка (1000/permits мс) тормозит только собственный цикл
+каждого вызывающего. Агрегированная скорость при насыщенном семафоре равна
+permits/(rtt + delayMs): при CI rtt ~400 мс это ~69 rps, а при rtt -> 0 доходит до
+~909 rps (при прежних 10 пермитах потолок был ~100 rps). Контракт "hard rps-кап" не
+выполняется ни до коммита 94b5722, ни после: коммит лишь сдвинул фактический потолок
+(permits/(rtt+delay) -> permits/rtt); регрессия pacing устраняется отдельным фиксом
+(возврат delay под пермит с release в finally), но остаточный разрыв "имя обещает rps,
+код держит конкурентность" остаётся.
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:13-15` - имя класса, параметр и KDoc обещают requests-per-second
-- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:22-35` - реализация semaphore+delay, реальный кап N/(rtt+delayMs)
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:28` - единственный боевой потребитель, requestsPerSecond = 10
+- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:21-23` - параметр `permits` (дефолт 30) задаёт пермиты семафора и delay = 1000/permits, KDoc (:12-19) описывает это как concurrency cap
+- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - реализация semaphore+delay, реальный кап permits/(rtt+delayMs)
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:35` - единственный боевой потребитель, `RateLimiter()` с дефолтными 30 пермитами
 
 ## Предлагаемое решение
 
 Token bucket: общий под мьютексом "next allowed timestamp", `withLimit` перед выполнением
-блока задерживается до своего слота - тогда requestsPerSecond получает заявленный смысл,
+блока задерживается до своего слота - тогда лимит получает заявленный смысл rps-капа,
 а пермит не протекает на suspend-точках (слот можно и нужно захватывать так, чтобы
 отмена корутины не съедала его). Альтернатива дешевле: признать новую семантику формой -
 переименовать в ConcurrencyLimiter/PacingLimiter и переписать KDoc как "ограничение

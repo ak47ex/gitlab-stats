@@ -5,30 +5,32 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlin.math.max
 
 /**
- * Rate limiter for API requests using a simple delay-based approach.
- * Ensures requests are spaced out to prevent hitting API rate limits.
+ * Rate limiter for API requests. Caps the number of concurrent in-flight
+ * requests with a semaphore and paces each caller by an extra delay held
+ * under the permit.
  *
- * @param requestsPerSecond Number of concurrent request permits (default: 30).
- *   The aggregate request rate is permits / (rtt + delayMs): with the CI
- *   round-trip of ~400 ms that is about 69 requests per second, which keeps
- *   a cold full run inside the 5-hour CI limit. At 10 permits the same run
- *   was capped at ~20 requests per second and took ~5.4 hours. Self-managed
- *   GitLab instances allow 7200 requests per minute (~120/s) by default and
- *   usually have rate limits disabled entirely, so 69/s stays well below them.
+ * @param permits Number of concurrent request permits (default: 30). This is a
+ *   concurrency cap, not a hard requests-per-second cap: the aggregate rate is
+ *   permits / (rtt + delayMs) and depends on round-trip time. At the CI
+ *   round-trip of ~400 ms that is about 69 requests per second, which keeps a
+ *   cold full run inside the 5-hour CI limit (at 10 permits the same run was
+ *   capped at ~20/s and took ~5.4 hours). The rate rises as rtt falls, so it is
+ *   not guaranteed to stay below any specific server limit; check the target
+ *   instance's limit if it has rate limiting enabled.
  */
-class RateLimiter(private val requestsPerSecond: Int = 30) {
-    private val semaphore = Semaphore(requestsPerSecond)
-    private val delayMs = max(1000L / requestsPerSecond, 1L)
+class RateLimiter(private val permits: Int = 30) {
+    private val semaphore = Semaphore(permits)
+    private val delayMs = max(1000L / permits, 1L)
 
     /**
      * Executes the given block with rate limiting.
      * Uses a semaphore to limit concurrent requests and adds a pacing delay
      * after each request to space them out.
      *
-     * The pacing delay runs while the permit is still held, so the aggregate
-     * request rate is capped at permits / (rtt + delayMs) rather than growing
-     * with the number of concurrent callers. The delay runs on the successful
-     * path only; when the block throws, pacing is left to the caller's retry
+     * The pacing delay runs while the permit is still held, so it counts
+     * against the permit rather than letting the request rate grow with the
+     * number of concurrent callers. The delay runs on the successful path
+     * only; when the block throws, pacing is left to the caller's retry
      * backoff.
      */
     suspend fun <T> withLimit(block: suspend () -> T): T {

@@ -179,7 +179,8 @@ class GetFullUserStats(
 
         // Process MRs in parallel with concurrency=4
         // Each MR makes 3 parallel API calls (changes, discussions, approvals)
-        // With rate limit of 10 req/sec, 4 MRs = 12 requests (slightly above limit but OK with latency)
+        // 4 MRs x 3 = 12 concurrent requests, below the 30-permit cap;
+        // the throttle here is this concurrency, not the rate limiter.
         val results = mergedMRs.asFlow()
             .concurrentMapWithProgress(concurrency = 4, total = mergedMRs.size, logInterval = 50) { mr ->
                 processMergeRequest(projectId, mr)

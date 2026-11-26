@@ -42,7 +42,7 @@
 - [td-033](td-033-retry-timeout-no-tests.md) 🟠 `testing` Ретрай/таймаут логика GitlabApi не покрыта тестами (тест-инфраструктуры в проекте нет)
 - [td-034](td-034-h2-interrupt-connection-storm.md) 🟡 `reliability` Прерывание send() на разделяемом HTTP/2-клиенте может ронять соседние запросы (шторм ретраев) - поведение не проверено
 
-- [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит заявленный requestsPerSecond: семафор+delay дают только конкурентность ~N/(rtt+delay), не rps
+- [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит hard rps-кап: семафор+delay дают только конкурентность ~permits/(rtt+delay), не rps
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
 
 ## storage/
@@ -53,6 +53,9 @@
 
 ## util/
 
+- [td-042](td-042-response-body-fragment-logged.md) 🟡 `security` Фрагмент тела ответа GitLab (400 симв.) пишется в CI-лог при ошибке разбора - персональные данные в долгоживущем логе
+
 ## Корневой уровень / инфра
 
 - [td-041](td-041-kdoc-plan-refs-unresolvable.md) 🟢 `cleanup` KDoc ссылается на план warm-yawning-kazoo.md вне репозитория (13 упоминаний, приоритеты 1.3-3.3) - не раскрывается ни в клоне, ни в worktree
+- [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
