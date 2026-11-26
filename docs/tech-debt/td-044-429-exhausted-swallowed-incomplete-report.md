@@ -12,9 +12,7 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Проблема
 
-При 429 (rate limit) запрос делает до MAX_RETRIES=3 повторов, backoff идёт вне пермита
-лимитера - пока повторы спят, ожидающие корутины занимают освободившиеся слоты и шлют
-новые запросы, то есть под 429 предложенная скорость не снижается. После исчерпания
+При 429 (rate limit) запрос делает до MAX_RETRIES=3 повторов. После исчерпания
 ретраев ветка 429 делает `return result`: ответ с кодом 429 уходит вызывающему как
 обычное значение, без финального `L.error` (в лог попадают только warn-строки повторов).
 
@@ -33,17 +31,15 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 ## Где
 
 - `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:184-190` - ветка 429: после исчерпания ретраев `return result` (429 как значение, без финального error-лога)
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:159-165` - `scheduleRetry`: backoff вне пермита
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GetFullUserStats.kt:93-101` - `runCatching { ... }.getOrNull()`
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/GetReviewLeaderboard.kt:351-354`, `usecase/AggregateCrossTeamStats.kt:286-289` - те же `runCatching`
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/GetReviewLeaderboard.kt:351-354`, `src/main/kotlin/com/suenara/gitlabstats/usecase/AggregateCrossTeamStats.kt:286-289` - те же `runCatching`
 
 ## Предлагаемое решение
 
 - Не отдавать 429 как значение после исчерпания ретраев: бросать исключение (или помечать
   результат как «недостоверный»), чтобы потребитель не мог принять его за нормальный ответ.
 - Как минимум логировать отказ перед `return result` для 429/5xx.
-- Общий cooldown под 429 (timestamp «не отправлять раньше», общий для процесса) - пересекается
-  с td-039 и его token-bucket-решением.
+- Снижение частоты под 429 (общий cooldown/token-bucket) - см. td-039, здесь не чинится.
 
 ## Риски если не исправить
 
