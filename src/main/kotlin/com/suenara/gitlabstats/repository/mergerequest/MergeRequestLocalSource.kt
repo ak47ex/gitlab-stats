@@ -287,8 +287,11 @@ class MergeRequestLocalSource private constructor(
      * Whether an existing row may be skipped depends on [skipUnchangedRows]:
      * - A full listing passes true. An existing row whose stored state matches and
      *   whose MR was updated before the row was cached (within [CLOCK_TOLERANCE_MS])
-     *   is left as is, so a warm refresh does not rewrite the whole cache. A change
-     *   that gate skips is still picked up by the next delta.
+     *   is left as is, so a warm refresh does not rewrite the whole cache. Skipping is
+     *   safe only because [needsUpdate] leaves a row alone just when the MR's updatedAt
+     *   is no later than the row's cachedAt (by at least [CLOCK_TOLERANCE_MS]), so the
+     *   row already holds this MR's content; loosen that comparison and a skipped
+     *   change is lost for good.
      * - A delta passes false: the delta is by definition the set of changed MRs, so
      *   every existing row in it is rewritten. Skipping here would let a genuine
      *   update (opened while merged, say) miss the cache forever once the marker

@@ -36,7 +36,8 @@ class MergeRequestRepository(
      * Get all merge requests with a specific query.
      *
      * Three paths, in order:
-     * 1. Windowed ALL queries (state=ALL with a date filter and no other filter) are
+     * 1. Windowed ALL queries (state=ALL with dates and only the filters
+     *    [applyQueryFilters] reproduces: dates and authorId) are
      *    served from the cached non-opened snapshot plus an `updated_after` delta and all
      *    currently opened MRs from the API; see [buildWindowedSnapshot]. When the
      *    snapshot is unavailable the query falls through to the API path.
@@ -132,12 +133,15 @@ class MergeRequestRepository(
      *
      * Returns null when the caller should fall back to the plain API path:
      * - the non-opened cache read fails;
-     * - the delta query is rejected by the API ([ApiException]).
+     * - the delta query is rejected by the API ([ApiException]);
+     * - the marker cannot be dropped before deleting undecodable cache rows.
      *
      * A full listing ([coldSnapshot]) is built instead when the snapshot marker is
      * missing, unreadable, or further in the future than allowed, and when cached rows
-     * fail to decode (the marker is dropped first, so a failed listing does not leave
-     * deleted rows under a trusted marker).
+     * fail to decode. In the latter case the marker is dropped first, so a failed
+     * listing does not leave deleted rows under a trusted marker; the cold path runs
+     * only if that drop succeeds, otherwise the method returns null and the query goes
+     * to the API.
      *
      * Failures of the transport itself (I/O, 5xx, exhausted 429, timeout) on the opened
      * query, the delta query or the full listing are not caught here: they propagate and
@@ -170,7 +174,8 @@ class MergeRequestRepository(
             // fail (listing throws, persist returns false); with the marker gone the
             // next warm run fetches the full listing again and restores these rows.
             // Deleting them under a live marker would lose them for good - the delta
-            // never returns an MR whose updatedAt is older than the marker.
+            // starts at the marker minus DELTA_OVERLAP_MS and never returns an MR
+            // updated earlier than that.
             try {
                 local.deleteListSnapshot(projectId)
             } catch (e: Exception) {
