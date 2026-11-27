@@ -39,6 +39,7 @@
 - [td-049](td-049-mr-list-cache-not-instance-bound.md) 🟡 `security` Список MR из кэша и маркер снимка ключуются только projectId - смена --url в той же рабочей директории смешивает данные инстансов
 - [td-050](td-050-mr-list-repair-marker-race.md) 🟡 `reliability` Repair-путь недекодируемых MR-строк теряет их навсегда, если параллельная дельта заново поставит снятый маркер
 - [td-051](td-051-cold-listing-skip-comment.md) 🟢 `cleanup` Комментарий в coldSnapshot утверждает, что пропущенное полным листингом изменение восстановит следующая дельта - неверно
+- [td-052](td-052-preserved-changes-read-failure.md) 🟡 `reliability` Сбой чтения previous row в withPreservedChanges неотличим от «строки нет» - молча теряет cached changes, маркер снапшота двигается
 
 ## model/
 
@@ -68,3 +69,4 @@
 
 - [td-041](td-041-kdoc-plan-refs-unresolvable.md) 🟢 `cleanup` KDoc ссылается на план warm-yawning-kazoo.md вне репозитория (13 упоминаний, приоритеты 1.3-3.3) - не раскрывается ни в клоне, ни в worktree
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
+- [td-053](td-053-gitlab-db-not-gitignored.md) 🟡 `security` Каталог gitlab-db (LMDB-кэш с MR-данными) untracked в корне и не покрыт .gitignore - `git add -A` утащит базу в историю

@@ -17,9 +17,17 @@ import java.time.ZoneOffset
  * row per project records the moment from which the cache is known to be complete,
  * so the repository can serve a list from the cache plus an `updated_after` delta.
  *
- * Every query is closed via use{}: an unclosed Query leaks an LMDB reader
- * slot - the GC finalizer closes the native cursor from another thread,
- * LMDB refuses the cross-thread release and the store eventually hits
+ * Every Box access goes through callInReadTx/callInTx: a bare Box.get/getAll
+ * outside a transaction makes ObjectBox attach a thread-local reader to the
+ * calling thread, and coroutines on Dispatchers.IO churn through hundreds of
+ * threads, each leaking its reader slot until GC. The finalizer releases the
+ * native handle from a foreign thread - ObjectBox logs
+ * `destroying inactive transaction in non-owner thread`, and once the reader
+ * pool is exhausted the store hits MDB_READERS_FULL (Storage error -30790).
+ *
+ * Every query is closed via use{} for the same reason: an unclosed Query
+ * leaks a reader slot, the GC finalizer closes the native cursor from another
+ * thread, LMDB refuses the cross-thread release and the store eventually hits
  * MDB_READERS_FULL (Storage error -30790) under parallel report threads.
  */
 class MergeRequestLocalSource private constructor(
@@ -449,10 +457,9 @@ class MergeRequestLocalSource private constructor(
      */
     private fun withPreservedChanges(mr: MergeRequest, objectBoxId: Long): MergeRequest {
         val previous = try {
-            // Inside a read tx like every other Box access: a bare Box.get attaches a
-            // thread-local reader to the calling coroutine thread, and dispatcher
-            // threads churn - the slot leaks until the finalizer closes it from a
-            // foreign thread (the non-creator transaction errors in the logs).
+            // In a read tx like every other Box access: a bare Box.get is not closed
+            // from the calling thread (mechanism in the class KDoc) and surfaces as
+            // "destroying inactive transaction in non-owner thread".
             store.callInReadTx { mrCacheStore.get(objectBoxId) }?.mrJson
         } catch (e: Exception) {
             L.warn("MR cache: previous row read failed mr=${mr.id} project=${mr.projectId}: ${e.message}")
