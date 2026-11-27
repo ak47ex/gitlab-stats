@@ -286,10 +286,9 @@ class MergeRequestLocalSource private constructor(
      *
      * Whether an existing row may be skipped depends on [skipUnchangedRows]:
      * - A full listing passes true. An existing row whose stored state matches and
-     *   whose MR was updated before the row was cached (within [CLOCK_TOLERANCE_MS])
-     *   is left as is, so a warm refresh does not rewrite the whole cache. Skipping is
-     *   safe only because [needsUpdate] leaves a row alone just when the MR's updatedAt
-     *   is no later than the row's cachedAt (by at least [CLOCK_TOLERANCE_MS]), so the
+     *   whose MR was updated at least [CLOCK_TOLERANCE_MS] earlier than the row was
+     *   cached is left as is, so a warm refresh does not rewrite the whole cache.
+     *   Skipping is safe only because [needsUpdate] applies exactly that gate, so the
      *   row already holds this MR's content; loosen that comparison and a skipped
      *   change is lost for good.
      * - A delta passes false: the delta is by definition the set of changed MRs, so
@@ -528,7 +527,7 @@ class MergeRequestLocalSource private constructor(
 
     companion object {
         // Tolerance when comparing an MR's updatedAt with a row's cachedAt: a full-listing
-        // row is skipped only when the MR predates the row's write by more than this. One
+        // row is skipped only when the MR predates the row's write by at least this. One
         // hour also covers a client clock running up to an hour ahead. Used only by the
         // full-listing gate in needsUpdate; a delta rewrites its rows regardless.
         private const val CLOCK_TOLERANCE_MS = 60L * 60 * 1000

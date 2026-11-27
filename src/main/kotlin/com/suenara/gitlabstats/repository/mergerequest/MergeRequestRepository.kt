@@ -138,10 +138,16 @@ class MergeRequestRepository(
      *
      * A full listing ([coldSnapshot]) is built instead when the snapshot marker is
      * missing, unreadable, or further in the future than allowed, and when cached rows
-     * fail to decode. In the latter case the marker is dropped first, so a failed
-     * listing does not leave deleted rows under a trusted marker; the cold path runs
-     * only if that drop succeeds, otherwise the method returns null and the query goes
-     * to the API.
+     * fail to decode. In the latter case the marker is dropped first, so a failure of
+     * the listing in this process does not leave deleted rows under a trusted marker;
+     * the cold path runs only if that drop succeeds, otherwise the method returns null
+     * and the query goes to the API.
+     *
+     * Dropping the marker is not synchronized with parallel delta writers: one of them
+     * may re-install it via an unconditional `putListSnapshot` while the full listing is
+     * still running, and a listing failure after that leaves the deleted rows under a
+     * live marker. The guarantee above therefore covers only a failure within this
+     * process; see td-050 for the remaining race.
      *
      * Failures of the transport itself (I/O, 5xx, exhausted 429, timeout) on the opened
      * query, the delta query or the full listing are not caught here: they propagate and
@@ -173,6 +179,9 @@ class MergeRequestRepository(
             // Drop the marker before touching the rows. The cold path below can still
             // fail (listing throws, persist returns false); with the marker gone the
             // next warm run fetches the full listing again and restores these rows.
+            // This holds for a failure in this process only: a parallel delta can
+            // re-install the marker via putListSnapshot before the listing runs, and a
+            // failure then leaves the rows behind a live marker (see td-050).
             // Deleting them under a live marker would lose them for good - the delta
             // starts at the marker minus DELTA_OVERLAP_MS and never returns an MR
             // updated earlier than that.
