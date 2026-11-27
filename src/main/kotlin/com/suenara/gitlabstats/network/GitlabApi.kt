@@ -39,6 +39,16 @@ class GitlabApi(
     // на сервер создаёт каждая попытка, а не каждый логический запрос.
     private val requestsMade = AtomicLong()
 
+    // Диагностика молчаливых зависаний в CI (td-066): сколько обменов сейчас в полёте
+    // и когда завершился последний. Watchdog в Main читает их, чтобы отличить «долго
+    // считаем» от «застряли на сети», и снять стеки потоков в момент залипания.
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger()
+    private val lastActivityAt = AtomicLong(System.currentTimeMillis())
+
+    fun inFlightCount(): Int = inFlight.get()
+
+    fun sinceLastActivityMillis(): Long = System.currentTimeMillis() - lastActivityAt.get()
+
     private val apiUrl = "https://${bareHost(gitlabUrl)}/api/v4"
 
     // Бюджет одного обмена запрос-ответ. connectTimeout клиента покрывает только
@@ -161,7 +171,13 @@ class GitlabApi(
         } else {
             HttpResponse.BodyHandlers.ofString()
         }
-        return client.send(request, bodyHandler).let { ResponseImpl(it) }
+        inFlight.incrementAndGet()
+        return try {
+            client.send(request, bodyHandler).let { ResponseImpl(it) }
+        } finally {
+            inFlight.decrementAndGet()
+            lastActivityAt.set(System.currentTimeMillis())
+        }
     }
 
     interface Request {

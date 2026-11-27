@@ -17,6 +17,7 @@ suspend fun main(args: Array<String>) {
         requireNotNull(arguments[ArgumentsParser.Argument.TOKEN]) { "\"--token\" or \"-t\" is required!" }
 
     val api = GitlabApi(url, privateToken)
+    startHangWatchdog(api)
     val repoFactory = RepositoryFactory(api)
     val useCaseFactory = UseCaseFactory(repoFactory)
 
@@ -109,5 +110,42 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
     } catch (e: Throwable) {
         L.error("Batch of ${batch.size} action(s) failed as a whole: ${e.message}", e)
         1
+    }
+}
+
+/**
+ * Watchdog for the silent CI hangs (td-066): when requests are in flight but nothing
+ * has completed for [STALL_MS], dump every thread's stack to the log. The dumps show
+ * whether the run is stuck inside the HTTP client, in ObjectBox or in report code -
+ * information a stuck job otherwise loses entirely.
+ */
+private fun startHangWatchdog(api: GitlabApi) {
+    val stallMs = 10 * 60 * 1000L
+    val repeatMs = 5 * 60 * 1000L
+    Thread({
+        var lastDump = 0L
+        while (true) {
+            try {
+                Thread.sleep(60_000L)
+                val inFlight = api.inFlightCount()
+                val idle = api.sinceLastActivityMillis()
+                val now = System.currentTimeMillis()
+                if (inFlight > 0 && idle > stallMs && now - lastDump > repeatMs) {
+                    lastDump = now
+                    L.warn("WATCHDOG: no HTTP completion for ${idle / 1000}s, in-flight=$inFlight - thread dump follows")
+                    Thread.getAllStackTraces().forEach { (thread, stack) ->
+                        L.warn("WATCHDOG thread '${thread.name}' state=${thread.state}")
+                        stack.forEach { L.warn("    at $it") }
+                    }
+                }
+            } catch (e: InterruptedException) {
+                return@Thread
+            } catch (e: Throwable) {
+                // The watchdog must never take the run down.
+            }
+        }
+    }, "hang-watchdog").apply {
+        isDaemon = true
+        start()
     }
 }
