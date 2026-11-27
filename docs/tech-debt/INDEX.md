@@ -38,6 +38,7 @@
 - [td-046](td-046-getapprovescount-non200-as-zero.md) 🟡 `reliability` getApprovesCount трактует не-200 ответ как 0 одобрений - рейтинг ревьюеров молча обнуляется
 - [td-049](td-049-mr-list-cache-not-instance-bound.md) 🟡 `security` Список MR из кэша и маркер снимка ключуются только projectId - смена --url в той же рабочей директории смешивает данные инстансов
 - [td-050](td-050-mr-list-repair-marker-race.md) 🟡 `reliability` Repair-путь недекодируемых MR-строк теряет их навсегда, если параллельная дельта заново поставит снятый маркер
+- [td-051](td-051-cold-listing-skip-comment.md) 🟢 `cleanup` Комментарий в coldSnapshot утверждает, что пропущенное полным листингом изменение восстановит следующая дельта - неверно
 
 ## model/
 
