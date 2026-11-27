@@ -2,7 +2,7 @@
 
 <!-- Формат записи: - [td-NNN](td-NNN-slug.md) ПРИОРИТЕТ `тег` Краткое описание -->
 <!-- Записи группируются по модулям проекта. Пустые секции можно удалять. -->
-<!-- Закрытые записи: закрытые до включения очереди в git (коммит 5f645ce) были удалены из каталога - их номера в текстах записей (td-003, td-010, td-020 и др.) исторические упоминания без файла; исключение - td-026: закрыта до трекинга, но сохранена в каталоге как архив решения. Закрытые после трекинга - остаются в каталоге как архив решения и в INDEX не вносятся (прецедент td-037). -->
+<!-- Закрытые записи удаляются из каталога и INDEX.md; их содержимое остаётся в git-истории. Номера вроде td-003, td-010, td-020, встречающиеся в текстах оставшихся записей, - исторические упоминания без файла. Исключение - td-026: сохранена в каталоге как архив решения. -->
 <!-- Служебные поля записи (originSessionId, команда из TEMPLATE) - артефакты authoring-флоу автора очереди, читателю не нужны. -->
 
 ## action/
@@ -49,15 +49,17 @@
 - [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит hard rps-кап: семафор+delay дают только конкурентность ~permits/(rtt+delay), не rps
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
 - [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` Исчерпанный 429/5xx глотается runCatching у per-MR потребителей - отчёт генерируется с неполными per-MR данными
+- [td-058](td-058-unused-public-execute.md) 🟢 `cleanup` Публичный GitlabApi.execute(Request) и расширение executeFor(request) не имеют вызывающих
+
+## llm/
+
+- [td-059](td-059-llm-response-body-logged.md) 🟡 `security` LLM-клиенты логируют тело ответа провайдера целиком (может содержать эхо промпта)
 
 ## storage/
 
 - [td-004](td-004-mr-cache-no-indexes.md) 🟡 `performance` Нет индексов на полях запросов MR-кэша, чтение растёт линейно с базой
 - [td-005](td-005-mr-storage-duplication.md) 🟡 `duplication` MergeRequestData и MergeRequestCache хранят один MR дважды
 - [td-036](td-036-dead-xp-quest-entities.md) 🟡 `cleanup` DeveloperXPData/UserQuestData без точек доступа после c6307cb; удержаны «на будущее» (обоснование в KDoc CalculateQuests)
-
-## util/
-
 
 ## Корневой уровень / инфра
 

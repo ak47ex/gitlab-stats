@@ -890,11 +890,10 @@ class GenerateGamificationReport {
      * [GetFullUserStats.UserFullStats.dailyActivityByType], rendered as a plain SVG bar chart
      * (no external charting library - see CLAUDE.md).
      *
-     * This is *not* the cross-period dynamics called out as unavailable in the task (that would
-     * need comparable data from other report runs, which this generator does not read - reports/
-     * and summary/ are write-only). It only shows how
-     * the developer's own activity moved week to week *inside* the current report's date range,
-     * which is data this generator already has.
+     * This is *not* the cross-period dynamics (that would need comparable data from other
+     * report runs, which this generator does not read - reports/ and summary/ are write-only).
+     * It only shows how the developer's own activity moved week to week *inside* the current
+     * report's date range, which is data this generator already has.
      */
     private fun generateActivityTrendSection(
         stats: GetFullUserStats.UserFullStats,

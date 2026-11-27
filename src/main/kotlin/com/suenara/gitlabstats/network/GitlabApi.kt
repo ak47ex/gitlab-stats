@@ -39,7 +39,7 @@ class GitlabApi(
     // на сервер создаёт каждая попытка, а не каждый логический запрос.
     private val requestsMade = AtomicLong()
 
-    private val apiUrl = "https://$gitlabUrl/api/v4"
+    private val apiUrl = "https://${bareHost(gitlabUrl)}/api/v4"
 
     // Таймаут на весь обмен запрос-ответ. connectTimeout клиента покрывает только
     // установку соединения: без этого таймаута запрос, зависший на оборванном
@@ -47,11 +47,18 @@ class GitlabApi(
     // CI-джоба молча умирает по stuck_or_timeout (см. лог job 397936273).
     private val requestTimeout = Duration.ofSeconds(120)
 
-    private fun request(url: String): HttpRequest = HttpRequest.newBuilder(URI.create(url))
-        .timeout(requestTimeout)
-        .GET()
-        .header("Private-Token", privateToken)
-        .build()
+    private fun request(url: String): HttpRequest = try {
+        HttpRequest.newBuilder(URI.create(url))
+            .timeout(requestTimeout)
+            .GET()
+            .header("Private-Token", privateToken)
+            .build()
+    } catch (e: IllegalArgumentException) {
+        // URI.create and header() quote the offending value in the message, and ActionController
+        // logs exception messages together with the stack trace. Rethrow without the URL, the
+        // token or the original as cause: any of them would leak a PAT or query data into the log.
+        throw IllegalArgumentException("Could not build GitLab API request: invalid URL or token")
+    }
 
     fun get(query: String): Request {
         return request("${apiUrl}/$query").let { RequestImpl(this, it) }
@@ -238,7 +245,7 @@ class GitlabApi(
                     // обрывы соединения (connection reset / GOAWAY на мёртвом
                     // HTTP/2-соединении). Все запросы GET - идемпотентны, ретрай
                     // безопасен.
-                    if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}: ${e.message}")) {
+                    if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}")) {
                         L.error("Giving up after $MAX_RETRIES retries on transport error (${e.javaClass.simpleName}): ${safeUri()}")
                         throw e
                     }
@@ -305,6 +312,25 @@ class GitlabApi(
                 val json = JsonFactory()
                 json.parseToJsonElement(body.toString())
             }
+        }
+    }
+
+    private companion object {
+        // The URL is combined with an https:// scheme below, so a bare host[:port] is the
+        // expected form, but the README passes a scheme ("https://gitlab.company.com") and
+        // git-clone-style credentials ("oauth2:<PAT>@host") reach here as well. Strip both,
+        // otherwise a PAT inside the URI would reach logs and exception text via safeUri().
+        // A remainder with a path, query, fragment or whitespace is rejected outright: it
+        // would either break URI parsing or smuggle extra data into those same strings. The
+        // rejection message never echoes the value - it may carry a PAT.
+        private fun bareHost(raw: String): String {
+            val withoutScheme = raw.removePrefix("https://").removePrefix("http://")
+            // Everything up to the last '@' is userinfo (credentials), never part of the host.
+            val host = withoutScheme.substringAfterLast('@')
+            require(host.isNotEmpty() && host.none { it == '/' || it == '?' || it == '#' || it.isWhitespace() }) {
+                "--url must be a bare host[:port] without scheme, credentials or path"
+            }
+            return host
         }
     }
 }

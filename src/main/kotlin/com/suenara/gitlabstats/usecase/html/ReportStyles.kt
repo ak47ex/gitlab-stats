@@ -12,8 +12,8 @@ package com.suenara.gitlabstats.usecase.html
  * Palette: the colors reused across reports live as CSS custom properties on `:root` via
  * [rootPalette], so a page can override one role - the accent, for instance, is gold on
  * the review leaderboard and purple on cross-team - while reusing the same rule bodies.
- * That indirection is the hook priority 2.5 (light theme) will build on, without redoing
- * this extraction. Values that appear only once stay inline in their generator.
+ * That indirection is what a future light theme will build on, without redoing this
+ * extraction. Values that appear only once stay inline in their generator.
  */
 object ReportStyles {
 
