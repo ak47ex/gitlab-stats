@@ -134,9 +134,11 @@ private fun startHangWatchdog(api: GitlabApi) {
             try {
                 Thread.sleep(60_000L)
                 val inFlight = api.inFlightCount()
-                val idle = api.sinceLastActivityMillis()
+                // Silence, not just idle HTTP: the hang may sit in ObjectBox or report
+                // code, where no request is in flight and the HTTP counter says nothing.
+                val idle = maxOf(api.sinceLastActivityMillis(), L.sinceLastLogMillis())
                 val now = System.currentTimeMillis()
-                if (inFlight > 0 && idle > stallMs && now - lastDump > repeatMs) {
+                if (idle > stallMs && now - lastDump > repeatMs) {
                     if (dumpsMade >= maxDumps) {
                         // Each dump is hundreds of lines; repeating it for the whole stuck
                         // window (up to the stuck-killer, ~100 min) gets the CI log trimmed

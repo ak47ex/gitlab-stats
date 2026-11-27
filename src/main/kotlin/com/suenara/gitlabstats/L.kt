@@ -12,6 +12,14 @@ import java.util.*
 object L {
     private const val DEBUG = false
 
+    // Diagnostic heartbeat (td-066): the watchdog needs the time of the last emitted
+    // line, so a run that stops logging anywhere - not only in HTTP - is noticed.
+    private val lastLogAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+
+    fun sinceLastLogMillis(): Long = System.currentTimeMillis() - lastLogAt.get()
+
+    private fun touch() = lastLogAt.set(System.currentTimeMillis())
+
     private val sb by threadLocal { StringBuilder() }
 
     private val config = BitSet()
@@ -29,6 +37,7 @@ object L {
     }
 
     fun info(vararg args: Any?) {
+        touch()
         val result = with(sb) {
             clear()
             enrichData(sb)
@@ -39,6 +48,7 @@ object L {
 
     fun debug(vararg args: Any?) {
         if (!DEBUG) return
+        touch()
         val result = with(sb) {
             clear()
             enrichData(sb)
@@ -48,11 +58,13 @@ object L {
     }
 
     fun warn(vararg args: Any?) {
+        touch()
         println(args.contentToString().yellow)
         args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().yellow) }
     }
 
     fun error(vararg args: Any?) {
+        touch()
         println(args.contentToString().red)
         args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().red) }
     }
