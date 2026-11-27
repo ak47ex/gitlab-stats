@@ -36,7 +36,8 @@ CI-джоба висела до stuck-киллера (~100 минут; job 41271
 - `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - путь запроса
   (`execute(HttpRequest)`, `withTimeout` + `runInterruptible` в `RequestImpl.execute`)
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - `semaphore.acquire()`
-  без таймаута, а `withTimeout` стоит внутри пермита (см. td-039)
+  без таймаута, а `withTimeout` стоит внутри пермита (отдельно этот механизм больше
+  нигде не отслеживается)
 
 ## Предлагаемое решение
 
@@ -45,7 +46,7 @@ CI-джоба висела до stuck-киллера (~100 минут; job 41271
 прерывается» не объясняет и потому этим коммитом не закрыты:
 
 - голодание по пермитам `RateLimiter` (`semaphore.acquire()` без таймаута, `withTimeout`
-  стоит внутри пермита) - td-039;
+  стоит внутри пермита);
 - блокирующий `cf.cancel(true)`/`future.cancel(true)` на разделяемом HTTP/2-соединении -
   td-034;
 - зависание вне HTTP-пути (парсинг, запись кэша и т.п.).
