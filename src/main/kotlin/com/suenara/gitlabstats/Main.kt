@@ -124,6 +124,7 @@ private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
     val maxDumps = 3
+    val maxFrames = 15
     Thread({
         var lastDump = 0L
         var dumpsMade = 0
@@ -147,7 +148,10 @@ private fun startHangWatchdog(api: GitlabApi) {
                     Thread.getAllStackTraces().forEach { (thread, stack) ->
                         val dump = buildString {
                             append("WATCHDOG thread '${thread.name}' state=${thread.state}")
-                            stack.forEach { append("\n    at $it") }
+                            stack.take(maxFrames).forEach { append("\n    at $it") }
+                            if (stack.size > maxFrames) {
+                                append("\n    ... ${stack.size - maxFrames} more frames")
+                            }
                         }
                         L.warn(dump)
                     }
