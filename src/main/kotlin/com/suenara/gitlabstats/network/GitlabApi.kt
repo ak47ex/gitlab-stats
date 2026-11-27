@@ -19,6 +19,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
@@ -161,7 +164,27 @@ class GitlabApi(
         } else {
             HttpResponse.BodyHandlers.ofString()
         }
-        return client.send(request, bodyHandler).let { ResponseImpl(it) }
+        // sendAsync + get(timeout) instead of the blocking send(): send() ignores
+        // thread interruption, so a stalled response body could never be interrupted
+        // and withTimeout above it would wait forever (CI jobs died as stuck after
+        // hours of silence). Future.get honours the deadline regardless of the
+        // exchange state; on timeout the exchange is cancelled and retried as an
+        // IOException by the caller.
+        val future = client.sendAsync(request, bodyHandler)
+        return try {
+            ResponseImpl(future.get(requestTimeout.toMillis(), TimeUnit.MILLISECONDS))
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            throw IOException("Request timed out after ${requestTimeout.toMillis()} ms", e)
+        } catch (e: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw IOException("Request interrupted", e)
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is IOException) throw cause
+            throw IOException("Request failed: ${cause?.javaClass?.simpleName}", cause)
+        }
     }
 
     interface Request {
