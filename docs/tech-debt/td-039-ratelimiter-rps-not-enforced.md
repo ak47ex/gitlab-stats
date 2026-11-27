@@ -26,7 +26,7 @@ rtt -> 0 - ~100 rps (исторический замер при 30 пермит�
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:21-23` - параметр `permits` (дефолт 10) задаёт пермиты семафора и delay = 1000/permits, KDoc (:12-19) описывает это как concurrency cap
+- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - параметр `permits` (дефолт 10) задаёт пермиты семафора, `delayMs` = 1000/permits, KDoc класса описывает это как concurrency cap
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - реализация semaphore+delay, реальный кап permits/(rtt+delayMs)
 - `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - единственный боевой потребитель, поле `rateLimiter` инициализируется `RateLimiter()` с дефолтными 10 пермитами
 
