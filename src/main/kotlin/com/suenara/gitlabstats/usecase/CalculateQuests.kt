@@ -30,7 +30,7 @@ private class SlicedUserStatsAdapter(
  * Calculates quest progress for users based on their statistics.
  *
  * Quests are checked against their own window inside the report period, not against the
- * cumulative report-period totals (plan warm-yawning-kazoo.md, priority 3.3):
+ * cumulative report-period totals:
  * - WEEKLY quests look only at the last 7 days of the report period;
  * - MONTHLY quests look only at the last 30 days;
  * - ONE_TIME quests look at the whole report period (the cumulative stats already are that).

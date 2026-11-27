@@ -6,7 +6,7 @@ package com.suenara.gitlabstats.usecase.html
  * All report generators interpolate strings straight into HTML markup and inline
  * `<script>` blocks (no templating engine), so every place that embeds user-controlled
  * text (names, usernames, URLs) must escape it consistently. Kept here instead of
- * duplicated per generator - see plan warm-yawning-kazoo.md, priority 2.1.
+ * duplicated per generator.
  */
 object HtmlEscaping {
 

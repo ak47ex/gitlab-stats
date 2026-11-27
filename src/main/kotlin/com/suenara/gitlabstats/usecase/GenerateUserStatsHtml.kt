@@ -46,8 +46,8 @@ class GenerateUserStatsHtml {
         file.writeText(html)
 
         // Output artifact for this report's own inline JS (see buildStatsJson usage
-        // below), not a source for further calculations - see plan warm-yawning-kazoo.md,
-        // priority 1.3 / 2.2. Keyed by interval id: { "week": {userId: dto}, ... }.
+        // below), not a source for further calculations. Keyed by interval id:
+        // { "week": {userId: dto}, ... }.
         val jsonFile = File("reports/$fileName.json")
         jsonFile.writeText(buildStatsJson(statsByInterval))
     }

@@ -2,6 +2,7 @@
 
 package com.suenara.gitlabstats.repository.mergerequest
 
+import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.network.GitlabApi
@@ -9,6 +10,7 @@ import com.suenara.gitlabstats.network.executeFor
 import com.suenara.gitlabstats.util.pagination
 import com.suenara.gitlabstats.util.paginationTotalOrNull
 import com.suenara.gitlabstats.util.queryList
+import java.io.IOException
 
 class MergeRequestRemoteSource(
     private val api: GitlabApi,
@@ -48,8 +50,16 @@ class MergeRequestRemoteSource(
         userId: Long,
         state: MergeRequest.State = MergeRequest.State.MERGED
     ): Long {
-        return api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=${state.name.lowercase()}&per_page=1")
-            .execute().paginationTotalOrNull ?: 0L
+        val response = api.get("${baseUri(projectId)}?approved_by_ids[]=$userId&state=${state.name.lowercase()}&per_page=1")
+            .execute()
+        // A non-200 here only comes from a permanent failure: GitlabApi retries 429/5xx and
+        // throws when they are exhausted. Such a response carries no x-total header, so
+        // treating it as zero would silently zero the reviewer leaderboard - fail loudly.
+        if (response.code != 200) {
+            L.error("Approvals count request failed with HTTP ${response.code} for project=$projectId user=$userId")
+            throw IOException("Approvals count request failed with HTTP ${response.code}")
+        }
+        return response.paginationTotalOrNull ?: 0L
     }
 
     private fun Query.asString() = buildString {

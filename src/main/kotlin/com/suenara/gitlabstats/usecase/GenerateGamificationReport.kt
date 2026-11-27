@@ -36,7 +36,7 @@ data class GamificationSlice(
  * Generates a comprehensive gamification report with XP, levels, quests, and team achievements.
  *
  * Also optionally generates a standalone profile page per player (see [invoke] `generateProfiles`
- * and [generateProfilePage]) - plan warm-yawning-kazoo.md, priority 3.2.
+ * and [generateProfilePage]).
  */
 class GenerateGamificationReport {
 
@@ -892,7 +892,7 @@ class GenerateGamificationReport {
      *
      * This is *not* the cross-period dynamics called out as unavailable in the task (that would
      * need comparable data from other report runs, which this generator does not read - reports/
-     * and summary/ are write-only, see plan warm-yawning-kazoo.md priority 1.3). It only shows how
+     * and summary/ are write-only). It only shows how
      * the developer's own activity moved week to week *inside* the current report's date range,
      * which is data this generator already has.
      */

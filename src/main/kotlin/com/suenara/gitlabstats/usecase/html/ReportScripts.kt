@@ -5,8 +5,8 @@ package com.suenara.gitlabstats.usecase.html
  *
  * No external JS is allowed (no CDN access, see CLAUDE.md) - every report inlines its own
  * script. The snippets below are wiring that repeats byte-for-byte across generators today
- * (verified before extraction, plan warm-yawning-kazoo.md priority 2.1) and are meant to be
- * concatenated into a generator's own `<script>` block, not to replace it.
+ * (verified before extraction) and are meant to be concatenated into a generator's own
+ * `<script>` block, not to replace it.
  */
 object ReportScripts {
 

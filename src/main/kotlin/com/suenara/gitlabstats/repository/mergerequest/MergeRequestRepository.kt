@@ -260,8 +260,9 @@ class MergeRequestRepository(
         val all = remoteSource.getAll(projectId, MergeRequestRemoteSource.Query(state = MergeRequest.State.ALL))
 
         // A full listing may skip rows that already match (skipUnchangedRows = true): it
-        // rewrites the whole cache otherwise, and a change it skips is recovered by the
-        // next delta.
+        // rewrites the whole cache otherwise. A skipped row was written to the cache at
+        // least CLOCK_TOLERANCE_MS after the MR's last update, so it already holds current
+        // content - there is no missed change for the next delta to recover.
         val persisted = try {
             local.refreshMrsFromList(all, skipUnchangedRows = true)
         } catch (e: Exception) {

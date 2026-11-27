@@ -17,7 +17,7 @@ import java.io.File
  * run last), so at generation time [ReportRegistry] does not yet contain the other reports
  * that will exist by the end of the run. `build_site` is the only action that sees the full
  * registry, so it is the only place that can build cross-report navigation - by rewriting the
- * HTML files the other actions already wrote (see plan warm-yawning-kazoo.md, priority 2.4).
+ * HTML files the other actions already wrote.
  *
  * Why not a client-side fetch of `.registry.json` instead: the file is dotfile-prefixed (many
  * static hosts refuse to serve it) and `fetch` does not work at all when a report is opened via

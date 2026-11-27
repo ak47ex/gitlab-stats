@@ -6,7 +6,7 @@ package com.suenara.gitlabstats.usecase.html
  * Every generator still builds its own `<style>` block (layouts differ too much to merge
  * into one shared stylesheet), but the fragments below are byte-for-byte identical across
  * two or more generators today - verified against every existing `<style>` block before
- * extraction (see plan warm-yawning-kazoo.md, priority 2.1). Pulling them here means a
+ * extraction. Pulling them here means a
  * shared rule is edited in one place instead of N.
  *
  * Palette: the colors reused across reports live as CSS custom properties on `:root` via

@@ -61,8 +61,7 @@ class GenerateGamificationReportAction(
         val toDate = declaration["to_date"]?.jsonPrimitive?.content
         val output = declaration["output"]?.jsonPrimitive?.content ?: "gamification-report"
         val projectName = declaration["project_name"]?.jsonPrimitive?.content
-        // Off by default: dozens of extra files per run are not always wanted (see
-        // plan warm-yawning-kazoo.md, priority 3.2 / "Архитектурное требование").
+        // Off by default: dozens of extra files per run are not always wanted.
         val generateProfiles = declaration["generate_profiles"]?.jsonPrimitive?.booleanOrNull ?: false
 
         // Parse exclude_users list

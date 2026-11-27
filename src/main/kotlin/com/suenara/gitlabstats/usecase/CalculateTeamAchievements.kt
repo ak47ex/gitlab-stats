@@ -70,7 +70,7 @@ class CalculateTeamAchievements {
 
         // Streaks - anchored on each member's own last active date, not today, so a report
         // about a past period does not read everyone's streak as broken (same fix as
-        // CalculateDeveloperXP.kt and CalculateQuests.kt, plan warm-yawning-kazoo.md, 3.3).
+        // CalculateDeveloperXP.kt and CalculateQuests.kt).
         val streaks = statsList.map {
             val periodEnd = it.dailyActivity.keys.maxOrNull() ?: LocalDate.now()
             StreakCalculator.calculateCurrentStreak(it.dailyActivity, periodEnd)

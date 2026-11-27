@@ -65,8 +65,7 @@ class CalculateDeveloperXP {
 
         // Streak bonus - anchored on the last date with recorded activity in this stats slice,
         // not on today: a report about a past period must not compute a streak that always
-        // reads 0 just because "today" falls outside the period being reported on
-        // (plan warm-yawning-kazoo.md, priority 3.3).
+        // reads 0 just because "today" falls outside the period being reported on.
         val streakPeriodEnd = stats.dailyActivity.keys.maxOrNull() ?: LocalDate.now()
         val streak = StreakCalculator.calculateCurrentStreak(
             stats.dailyActivity,

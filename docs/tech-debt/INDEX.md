@@ -35,10 +35,8 @@
 ## repository/
 
 - [td-038](td-038-mr-cache-put-if-absent-no-test.md) 🟡 `testing` Инвариант put-if-absent MR-кэша (не перезаписывать changes-записи) не покрыт тестом; тест-инфраструктуры в проекте нет
-- [td-046](td-046-getapprovescount-non200-as-zero.md) 🟡 `reliability` getApprovesCount трактует не-200 ответ как 0 одобрений - рейтинг ревьюеров молча обнуляется
 - [td-049](td-049-mr-list-cache-not-instance-bound.md) 🟡 `security` Список MR из кэша и маркер снимка ключуются только projectId - смена --url в той же рабочей директории смешивает данные инстансов
 - [td-050](td-050-mr-list-repair-marker-race.md) 🟡 `reliability` Repair-путь недекодируемых MR-строк теряет их навсегда, если параллельная дельта заново поставит снятый маркер
-- [td-051](td-051-cold-listing-skip-comment.md) 🟢 `cleanup` Комментарий в coldSnapshot утверждает, что пропущенное полным листингом изменение восстановит следующая дельта - неверно
 - [td-052](td-052-preserved-changes-read-failure.md) 🟡 `reliability` Сбой чтения previous row в withPreservedChanges неотличим от «строки нет» - молча теряет cached changes, маркер снапшота двигается
 
 ## model/
@@ -51,9 +49,6 @@
 - [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит hard rps-кап: семафор+delay дают только конкурентность ~permits/(rtt+delay), не rps
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
 - [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` Исчерпанный 429/5xx глотается runCatching у per-MR потребителей - отчёт генерируется с неполными per-MR данными
-- [td-045](td-045-public-execute-bypasses-retries.md) 🟢 `reliability` Публичный GitlabApi.execute(Request) минует ретраи, лимитер и счётчик попыток (вызовов пока нет)
-- [td-047](td-047-permits-10-cold-run-exceeds-ci-limit.md) 🟡 `performance` Откат лимитера к 10 пермитам возвращает ~20 req/s и холодный прогон ~5.4ч при 5-часовом лимите CI
-- [td-048](td-048-raw-uri-in-exception-leaks-userinfo.md) 🟡 `security` Сырой URI в тексте исключения и логе может вынести userinfo (PAT из --url) и query-параметры в логи CI
 
 ## storage/
 
@@ -63,10 +58,7 @@
 
 ## util/
 
-- [td-042](td-042-response-body-fragment-logged.md) 🟡 `security` Фрагмент тела ответа GitLab (400 симв.) пишется в CI-лог при ошибке разбора - персональные данные в долгоживущем логе
 
 ## Корневой уровень / инфра
 
-- [td-041](td-041-kdoc-plan-refs-unresolvable.md) 🟢 `cleanup` KDoc ссылается на план warm-yawning-kazoo.md вне репозитория (13 упоминаний, приоритеты 1.3-3.3) - не раскрывается ни в клоне, ни в worktree
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
-- [td-053](td-053-gitlab-db-not-gitignored.md) 🟡 `security` Каталог gitlab-db (LMDB-кэш с MR-данными) untracked в корне и не покрыт .gitignore - `git add -A` утащит базу в историю

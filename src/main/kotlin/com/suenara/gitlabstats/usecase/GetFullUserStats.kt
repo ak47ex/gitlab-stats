@@ -24,8 +24,7 @@ import kotlin.math.roundToLong
 /**
  * Kind of daily activity tracked alongside the plain [GetFullUserStats.UserFullStats.dailyActivity]
  * counter. Kept as a separate breakdown (not a replacement) so the existing counter's consumers
- * (StreakCalculator, Quest conditions, CalculateDeveloperXP, ...) are unaffected - see plan
- * warm-yawning-kazoo.md, priority 2.3 "Отдельно по user stats report".
+ * (StreakCalculator, Quest conditions, CalculateDeveloperXP, ...) are unaffected.
  */
 /**
  * Kinds of activity tracked per day.

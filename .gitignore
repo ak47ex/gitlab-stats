@@ -42,3 +42,6 @@ bin/
 local.properties
 ### ObjectBox plugin backup (regenerated on every build) ###
 objectbox-models/default.json.bak
+
+### ObjectBox LMDB cache (runtime data; holds cached MR contents) ###
+gitlab-db/

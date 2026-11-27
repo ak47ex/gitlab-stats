@@ -144,9 +144,9 @@ class GitlabApi(
         return request("$apiUrl/projects/$projectId/repository/commits?$queryParams").let { RequestImpl(this, it) }
     }
 
-    suspend fun execute(request: Request): Response {
-        return execute((request as RequestImpl).httpRequest)
-    }
+    // Delegates to the request's own execute() so this entry point shares the retry loop,
+    // the rate limiter and the physical-attempt counter with every other caller.
+    suspend fun execute(request: Request): Response = request.execute()
 
     private fun execute(request: HttpRequest): Response {
         val bodyHandler = if (request.method().equals("HEAD", true)) {
@@ -169,7 +169,7 @@ class GitlabApi(
             suspend fun scheduleRetry(message: String, backoffMillis: Long? = null): Boolean {
                 if (remainingRetries <= 0) return false
                 remainingRetries--
-                L.warn("$message (${MAX_RETRIES - remainingRetries}/$MAX_RETRIES): ${httpRequest.uri()}")
+                L.warn("$message (${MAX_RETRIES - remainingRetries}/$MAX_RETRIES): ${safeUri()}")
                 delay(backoffMillis ?: Random.nextLong(100, 1000))
                 return true
             }
@@ -198,19 +198,19 @@ class GitlabApi(
                         result.code == 429 -> {
                             val backoff = retryAfterMillis(result)
                             if (!scheduleRetry("Rate limited with HTTP 429", backoff)) {
-                                L.error("Giving up after $MAX_RETRIES retries on HTTP 429: ${httpRequest.uri()}")
+                                L.error("Giving up after $MAX_RETRIES retries on HTTP 429: ${safeUri()}")
                                 // Ретраи 429 исчерпаны: не отдаём не-200 вызывающему -
                                 // он принял бы тело ошибки за данные и отчёт молча вышел бы
                                 // неполным. Отказ остаётся в логе выше; исключение прерывает
                                 // лишь тех вызывающих, кто его не глотает (per-MR потребители
                                 // пока оборачивают запрос в runCatching).
-                                throw RetryExhaustedException("Rate limited with HTTP 429 after $MAX_RETRIES retries: ${httpRequest.uri()}")
+                                throw RetryExhaustedException("Rate limited with HTTP 429 after $MAX_RETRIES retries: ${safeUri()}")
                             }
                         }
                         result.code >= 500 -> {
                             if (!scheduleRetry("Request failed with HTTP ${result.code}")) {
-                                L.error("Giving up after $MAX_RETRIES retries on HTTP ${result.code}: ${httpRequest.uri()}")
-                                throw RetryExhaustedException("Request failed with HTTP ${result.code} after $MAX_RETRIES retries: ${httpRequest.uri()}")
+                                L.error("Giving up after $MAX_RETRIES retries on HTTP ${result.code}: ${safeUri()}")
+                                throw RetryExhaustedException("Request failed with HTTP ${result.code} after $MAX_RETRIES retries: ${safeUri()}")
                             }
                         }
                         // Постоянные сбои (4xx кроме 429, неожиданные 3xx): повтор
@@ -226,8 +226,8 @@ class GitlabApi(
                     // наружу из suspend-функции его выпускать нельзя, upstream трактует
                     // его как отмену корутины и роняет весь батч. Маппим в IOException.
                     if (!scheduleRetry("Request timed out")) {
-                        L.error("Giving up after $MAX_RETRIES retries on request timeout: ${httpRequest.uri()}")
-                        throw IOException("Request timed out after $MAX_RETRIES retries: ${httpRequest.uri()}", e)
+                        L.error("Giving up after $MAX_RETRIES retries on request timeout: ${safeUri()}")
+                        throw IOException("Request timed out after $MAX_RETRIES retries: ${safeUri()}", e)
                     }
                 } catch (e: RetryExhaustedException) {
                     // Ветки 429/5xx уже написали L.error в ветке-источнике; здесь
@@ -239,7 +239,7 @@ class GitlabApi(
                     // HTTP/2-соединении). Все запросы GET - идемпотентны, ретрай
                     // безопасен.
                     if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}: ${e.message}")) {
-                        L.error("Giving up after $MAX_RETRIES retries on transport error (${e.javaClass.simpleName}): ${httpRequest.uri()}")
+                        L.error("Giving up after $MAX_RETRIES retries on transport error (${e.javaClass.simpleName}): ${safeUri()}")
                         throw e
                     }
                 }
@@ -264,6 +264,17 @@ class GitlabApi(
                 }.getOrNull()
                 ?: return null
             return millis.coerceIn(0L, MAX_RETRY_AFTER_MILLIS)
+        }
+
+        // Log-safe form of the request URI. userinfo is dropped because a PAT can arrive
+        // embedded in --url (oauth2:<token>@host, git-clone style), and the query string is
+        // dropped because it can carry user names (search, author filters). Only scheme,
+        // host, port and path are shown in logs and exception text.
+        private fun safeUri(): String {
+            val uri = httpRequest.uri()
+            val host = uri.host ?: return "<redacted>"
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            return "${uri.scheme}://$host$port${uri.path ?: ""}"
         }
 
         companion object {

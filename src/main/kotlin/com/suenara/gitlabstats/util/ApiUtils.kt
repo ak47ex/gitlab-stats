@@ -78,7 +78,14 @@ inline fun <reified T> GitlabApi.Response.wrapApiError(block: (GitlabApi.Respons
             L.error("Failed with error in response: ${error}")
             throw ApiException(error, t)
         }.onFailure {
-            L.error("Failed with response: ${body().toString().take(400)}", t)
+            // Never log the body: API responses carry names, emails, note text and commit
+            // messages, and this log outlives the token in CI artifacts. Code, content type
+            // and body size are enough to tell a schema mismatch from a transport problem.
+            val contentType = headers().entries
+                .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value?.firstOrNull()
+            val bodyLength = runCatching { body().toString().length }.getOrNull()
+            L.error("Failed with response: code=$code, content-type=$contentType, body-length=$bodyLength", t)
         }
         throw t
     }
