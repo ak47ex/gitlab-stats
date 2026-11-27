@@ -115,10 +115,12 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 
 /**
  * Watchdog for the silent CI hangs (td-066): when requests are in flight and none of them
- * has started or completed for ten minutes, dump every thread's stack to the log. The dump
- * shows what the run was doing while an HTTP exchange was stuck. A hang outside the HTTP
- * path - ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the
- * RateLimiter permit - leaves no exchanges in flight, so it produces no dump.
+ * has started or completed for ten minutes, dump every thread's stack to the log - the top
+ * frames only, up to fifteen per thread, closed by a `... N more frames` line when the stack
+ * is deeper, so the depth in the log is truncated. The dump shows what the run was doing
+ * while an HTTP exchange was stuck. A hang outside the HTTP path - ObjectBox, parsing,
+ * report generation, a starved Dispatchers.IO or a wait for the RateLimiter permit - leaves
+ * no exchanges in flight, so it produces no dump.
  */
 private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
