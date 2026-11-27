@@ -96,11 +96,11 @@ class GenerateGamificationReportAction(
         // / today), otherwise the standard in-page intervals.
         val windows = ReportIntervals.windowsFor(fromDate, toDate)
 
-        // Collect full stats per window. Same cost caveat as the user stats report: the
-        // MR LIST is fetched from the API on every call (getAll with date filters never
-        // takes the cache early-return path), while discussions/approvals of merged/closed
-        // MRs come from the ObjectBox cache; opened MRs are effectively uncached and
-        // re-fetched per window.
+        // Collect full stats per window. Windowed ALL queries (state=all with date
+        // filters) are served from a cached non-opened snapshot plus an updated_after
+        // delta and all currently opened MRs from the API; the snapshot is built once per
+        // action and shared by every window. Discussions/approvals of merged/closed MRs
+        // come from the ObjectBox cache; opened MRs are not cached and are always fetched.
         L.info("Collecting user statistics...")
         val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
         val slices = windows.map { window ->

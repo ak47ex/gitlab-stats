@@ -68,10 +68,11 @@ class GetReviewLeaderboard(
         // resolves the declaration once (single parsing, single LocalDate.now() per
         // run). Retro report: the single CUSTOM window IS the master window. Standard
         // run: the master range equals the ALL_TIME window (sentinel..today). The
-        // master window is always bounded by explicit dates on purpose - the
-        // repository's ALL-state query only takes the cache early-return path when NO
-        // date filters are present, and that path serves merged MRs only - opened MRs
-        // would be silently lost (see ReportInterval.ALL_TIME_START).
+        // master window is always bounded by explicit dates on purpose - the windowed
+        // ALL path (state=all + dates) is served by the cached snapshot + delta + opened,
+        // whereas an ALL query without dates takes the older cache early-return path that
+        // serves merged MRs only and would silently lose opened MRs (see
+        // ReportInterval.ALL_TIME_START).
         val sliceWindows = ReportIntervals.windowsFor(fromDate, toDate, today = LocalDate.now())
         val masterWindow = sliceWindows.firstOrNull { it.interval == ReportInterval.CUSTOM }
             ?: sliceWindows.first { it.interval == ReportInterval.ALL_TIME }

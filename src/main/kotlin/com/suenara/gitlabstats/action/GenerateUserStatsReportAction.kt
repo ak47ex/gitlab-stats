@@ -116,14 +116,13 @@ class GenerateUserStatsReportAction(private val useCaseFactory: UseCaseFactory) 
         val windows = ReportIntervals.windowsFor(fromDate, toDate)
 
         // Collect full stats with user filter. One GetFullUserStats call per window.
-        // The MR LIST is fetched from the API on every call (getAll with date filters
-        // never takes the cache early-return path; the MR cache is only refilled along
-        // the way), while discussions/approvals of merged/closed MRs come from the
-        // ObjectBox cache. Opened MRs are effectively uncached (getWithChanges does not
-        // cache them at all, discussions/approvals use a 1h TTL), so every window
-        // containing opened MRs re-fetches them from the API. Accepted trade-off for a
-        // monthly run; the alternative is a collect/aggregate refactor of the 537-line
-        // GetFullUserStats.
+        // Windowed ALL queries (state=all with date filters) are served from a cached
+        // non-opened snapshot plus an updated_after delta and all currently opened MRs
+        // from the API; the snapshot is built once per action and shared by every window
+        // (memoized in the repository instance). Delta updates are written back to the
+        // cache, so the next run stays cheap too. Discussions/approvals of merged/closed
+        // MRs come from the ObjectBox cache; opened MRs are not cached (discussions/
+        // approvals use a 1h TTL).
         val getFullUserStats = useCaseFactory.getFullUserStats(userFilter)
         val statsByInterval = windows.map { window ->
             window to getFullUserStats(projectId, window.start.toString(), window.end.toString())

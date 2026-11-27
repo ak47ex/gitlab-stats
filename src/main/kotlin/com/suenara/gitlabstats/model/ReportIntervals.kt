@@ -26,10 +26,11 @@ enum class ReportInterval(val id: String, val title: String) {
     companion object {
         /**
          * Sentinel start of the "all time" window - a deliberately early date instead of
-         * an absent date filter. Reason: MergeRequestRepository.getAll with state=ALL and
-         * NO date filters takes an early-return cache path that only serves cached
-         * MERGED MRs (opened MRs would be silently lost); with explicit dates it always
-         * goes through the API path, which is what "all time" must mean here.
+         * an absent date filter. Reason: an ALL-state query WITHOUT date filters takes the
+         * older early-return cache path that serves only cached MERGED MRs (opened MRs
+         * would be silently lost); with explicit dates the query goes through the windowed
+         * ALL path (cached non-opened snapshot + delta + opened) or, when the snapshot is
+         * unavailable, the API - both of which include opened MRs.
          */
         val ALL_TIME_START: LocalDate = LocalDate.of(2000, 1, 1)
     }

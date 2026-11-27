@@ -3,15 +3,19 @@ package com.suenara.gitlabstats.repository.mergerequest
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.MergeRequest
 import com.suenara.gitlabstats.storage.*
+import com.suenara.gitlabstats.util.GitLabTime
 import io.objectbox.kotlin.boxFor
 import kotlinx.serialization.json.Json
+import java.time.ZoneOffset
 
 /**
  * Local source for cached merge request data.
- * Merged MRs are cached permanently (immutable after merge).
- * Opened MRs have a TTL-based cache.
+ * Merged and closed MRs are cached permanently (immutable after merge).
+ * Opened MRs are not cached: the list refresh path removes legacy opened rows.
  *
- * Full MR data is cached as JSON (MergeRequestCache).
+ * Full MR data is cached as JSON (MergeRequestCache). A separate [MrListSnapshot]
+ * row per project records the moment from which the cache is known to be complete,
+ * so the repository can serve a list from the cache plus an `updated_after` delta.
  *
  * Every query is closed via use{}: an unclosed Query leaks an LMDB reader
  * slot - the GC finalizer closes the native cursor from another thread,
@@ -20,19 +24,23 @@ import kotlinx.serialization.json.Json
  */
 class MergeRequestLocalSource private constructor(
     private val store: io.objectbox.BoxStore,
-    private val mrCacheStore: io.objectbox.Box<MergeRequestCache>
+    private val mrCacheStore: io.objectbox.Box<MergeRequestCache>,
+    private val snapshotStore: io.objectbox.Box<MrListSnapshot>
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
-    // TTL for opened MRs: 1 hour
-    private val openedMrTtlMs = 60 * 60 * 1000L
+    /** Non-opened MRs of a project read from the cache, plus the ids of rows that failed to decode. */
+    data class CachedMrList(
+        val mergeRequests: List<MergeRequest>,
+        val undecodableIds: List<Long>,
+    )
 
     /**
      * Get cached MR by project ID and IID.
-     * Returns null if not cached or expired (for opened MRs).
+     * Returns null if not cached. Only merged/closed MRs are valid cached states.
      */
     fun getMrFromCacheByIid(projectId: Long, iid: Long, mrState: String): MergeRequest? {
         // JSON is decoded outside the read tx: parsing holds the reader slot for the
@@ -84,6 +92,62 @@ class MergeRequestLocalSource private constructor(
             } catch (e: Exception) {
                 null
             }
+        }
+    }
+
+    /**
+     * Non-opened MRs of a project read from the cache, for the list snapshot path.
+     *
+     * Read like [getAllMrsFromCache]: entities are fetched inside the read tx and the
+     * JSON is decoded outside it. Legacy rows with state "opened" are skipped (opened
+     * MRs are not cached any more). Rows whose JSON does not decode are reported through
+     * [CachedMrList.undecodableIds] instead of silently dropping - for a list snapshot a
+     * dropped row would be a silently lost MR. An empty result is valid (a project with
+     * no non-opened MRs can still have a snapshot marker).
+     */
+    fun getNonOpenedMrsFromCache(projectId: Long): CachedMrList {
+        val rows = store.callInReadTx {
+            mrCacheStore.query(MergeRequestCache_.projectId.equal(projectId))
+                .build()
+                .use { it.find() }
+        }
+
+        val mergeRequests = ArrayList<MergeRequest>(rows.size)
+        val undecodableIds = ArrayList<Long>()
+        for (row in rows) {
+            if (row.mrState.equals("opened", ignoreCase = true)) continue
+
+            val mr = try {
+                json.decodeFromString<MergeRequest>(row.mrJson)
+            } catch (e: Exception) {
+                undecodableIds.add(row.id)
+                continue
+            }
+            mergeRequests.add(mr)
+        }
+        return CachedMrList(mergeRequests, undecodableIds)
+    }
+
+    /** Remove cache rows by their ObjectBox ids (used to repair rows whose JSON does not decode). */
+    fun deleteMrsFromCache(objectBoxIds: List<Long>) {
+        if (objectBoxIds.isEmpty()) return
+        store.callInTx { mrCacheStore.removeByIds(objectBoxIds) }
+    }
+
+    /** Start instant (epoch millis) of the last complete non-opened listing, or null if there is none. */
+    fun getListSnapshotTime(projectId: Long): Long? =
+        store.callInReadTx { snapshotStore.get(projectId) }?.completeAt
+
+    /**
+     * Record the start instant of a complete listing.
+     *
+     * Plain overwrite, not max: a marker far in the future (skewed clock, migrated
+     * database) must be resettable to a sane value, otherwise every run would stay cold.
+     * Writing an older marker is safe - the next run just fetches a larger delta.
+     */
+    fun putListSnapshot(projectId: Long, completeAt: Long) {
+        store.callInTx {
+            snapshotStore.put(MrListSnapshot(projectId = projectId, completeAt = completeAt))
         }
     }
 
@@ -203,6 +267,180 @@ class MergeRequestLocalSource private constructor(
     }
 
     /**
+     * Upsert the given MRs into the cache: new non-opened MRs are inserted, existing
+     * rows are rewritten with the incoming data (preserving cached `changes` /
+     * `changesCount`), and cached rows of MRs that are opened now are removed.
+     *
+     * An existing row is updated only when its stored state differs from the incoming
+     * one or the MR was updated at or after the row was cached (within
+     * [CLOCK_TOLERANCE_MS]); otherwise it is skipped, so a warm refresh does not
+     * rewrite the whole cache. JSON is decoded only for rows that are actually updated
+     * and encoding happens outside the write transaction.
+     *
+     * Returns true when everything that had to be written was written. False - an
+     * encode failure, or a row changed by a concurrent writer between the read and
+     * write transactions - tells the caller to keep its snapshot marker where it is,
+     * so the next run fetches the same delta again instead of losing an update.
+     */
+    fun refreshMrsFromList(mrs: List<MergeRequest>): Boolean {
+        if (mrs.isEmpty()) return true
+
+        // First MR wins on a duplicate key, matching putMrsToCacheIfAbsent.
+        val distinct = LinkedHashMap<String, MergeRequest>()
+        for (mr in mrs) {
+            distinct.putIfAbsent(MergeRequestCache.createKey(mr.projectId, mr.id), mr)
+        }
+
+        val now = System.currentTimeMillis()
+        var allPersisted = true
+        for (batch in distinct.entries.chunked(REFRESH_BATCH_SIZE)) {
+            if (!refreshBatch(batch, now)) allPersisted = false
+        }
+        return allPersisted
+    }
+
+    /**
+     * Upsert one batch of (composite key -> MR) pairs, see [refreshMrsFromList].
+     * Reads the existing rows as columns only (no mrJson blobs), decodes the previous
+     * JSON only for rows that are updated and re-checks both inserted keys and the
+     * cached timestamps of updated rows inside the write tx.
+     */
+    private fun refreshBatch(batch: List<Map.Entry<String, MergeRequest>>, now: Long): Boolean {
+        val keys = batch.map { it.key }.toTypedArray()
+        val existing = store.callInReadTx { existingRows(keys) }
+
+        val inserts = ArrayList<Pair<MergeRequest, String>>()   // (MR, JSON)
+        val updates = ArrayList<RowUpdate>()
+        val removals = ArrayList<Long>()                        // ObjectBox ids of opened rows
+        var allPersisted = true
+
+        for ((key, mr) in batch) {
+            val row = existing[key]
+
+            if (mr.state == MergeRequest.State.OPENED) {
+                // Opened MRs are not cached; drop any legacy row that still exists.
+                if (row != null) removals.add(row.objectBoxId)
+                continue
+            }
+
+            if (row != null && !needsUpdate(mr, row)) continue
+
+            val mrToEncode = if (row != null) withPreservedChanges(mr, row.objectBoxId) else mr
+            val mrJson = try {
+                json.encodeToString(mrToEncode)
+            } catch (e: Exception) {
+                L.warn("MR cache: skipping mr=${mr.id} project=${mr.projectId}, serialization failed: ${e.message}")
+                allPersisted = false
+                continue
+            }
+
+            if (row == null) {
+                inserts.add(mr to mrJson)
+            } else {
+                updates.add(RowUpdate(row.objectBoxId, row.cachedAt, mr.state.name.lowercase(), mrJson))
+            }
+        }
+
+        store.callInTx {
+            // Re-check inserted keys inside the write tx: a parallel action on the same
+            // project may have inserted the same composite key between the read tx above
+            // and here. Leave that row untouched instead of putting it again, which would
+            // break the unique key. The other row carries the same delta data, but the
+            // snapshot marker is held back so the next run verifies it.
+            if (inserts.isNotEmpty()) {
+                val insertKeys = inserts.map { (mr, _) ->
+                    MergeRequestCache.createKey(mr.projectId, mr.id)
+                }.toTypedArray()
+                val appeared = existingKeys(insertKeys)
+                if (appeared.isNotEmpty()) {
+                    L.info("MR cache: ${appeared.size} row(s) appeared concurrently, skipping insert")
+                    allPersisted = false
+                }
+                val newEntries = inserts
+                    .filterNot { (mr, _) ->
+                        MergeRequestCache.createKey(mr.projectId, mr.id) in appeared
+                    }
+                    .map { (mr, mrJson) ->
+                        MergeRequestCache(
+                            compositeKey = MergeRequestCache.createKey(mr.projectId, mr.id),
+                            mrId = mr.id,
+                            projectId = mr.projectId,
+                            iid = mr.iid,
+                            authorId = mr.author.id,
+                            mrState = mr.state.name.lowercase(),
+                            mrJson = mrJson,
+                            cachedAt = now
+                        )
+                    }
+                if (newEntries.isNotEmpty()) mrCacheStore.put(newEntries)
+            }
+
+            if (removals.isNotEmpty()) {
+                mrCacheStore.removeByIds(removals)
+            }
+
+            // Re-check each updated row: if cachedAt moved since the read tx, a
+            // concurrent writer (another delta or putMrToCache) changed the row - skip
+            // it rather than overwrite fresher data or resurrect stale `changes`.
+            for (update in updates) {
+                val current = mrCacheStore.get(update.objectBoxId)
+                if (current == null || current.cachedAt != update.readCachedAt) {
+                    allPersisted = false
+                    continue
+                }
+                current.mrState = update.mrState
+                current.mrJson = update.mrJson
+                current.cachedAt = now
+                mrCacheStore.put(current)
+            }
+        }
+
+        return allPersisted
+    }
+
+    /**
+     * Whether an existing row should be rewritten with the incoming MR: a different
+     * state, or the MR updated at/after the row was cached (with the clock tolerance).
+     * An unparseable timestamp is treated as an update - a missed genuine change is a
+     * silent loss, while a needless rewrite just re-stores the same data.
+     */
+    private fun needsUpdate(mr: MergeRequest, row: ExistingRow): Boolean {
+        if (row.mrState != mr.state.name.lowercase()) return true
+
+        val updatedEpoch = GitLabTime.parseDateTime(mr.updatedAt)
+            ?.toInstant(ZoneOffset.UTC)
+            ?.toEpochMilli() ?: return true
+
+        return updatedEpoch > row.cachedAt - CLOCK_TOLERANCE_MS
+    }
+
+    /**
+     * Incoming MR with the cached `changes`/`changesCount` carried over from the row
+     * being replaced, so an update does not discard the diff cache (getWithChanges would
+     * otherwise re-fetch every MR from the API). A missing or undecodable previous row
+     * yields the incoming MR as is - the row is being repaired.
+     */
+    private fun withPreservedChanges(mr: MergeRequest, objectBoxId: Long): MergeRequest {
+        val previous = try {
+            mrCacheStore.get(objectBoxId)?.mrJson
+        } catch (e: Exception) {
+            L.warn("MR cache: previous row read failed mr=${mr.id} project=${mr.projectId}: ${e.message}")
+            null
+        } ?: return mr
+
+        val previousMr = try {
+            json.decodeFromString<MergeRequest>(previous)
+        } catch (e: Exception) {
+            return mr
+        }
+
+        return mr.copy(
+            changes = previousMr.changes,
+            changesCount = previousMr.changesCount ?: mr.changesCount
+        )
+    }
+
+    /**
      * Keys of cache entries already stored for the given keys.
      * Fetches only the compositeKey property: a full find() would
      * materialize whole entities including the mrJson blobs.
@@ -213,26 +451,67 @@ class MergeRequestLocalSource private constructor(
             .use { q -> q.property(MergeRequestCache_.compositeKey).findStrings().toHashSet() }
 
     /**
-     * Check if JSON cache is valid.
+     * Existing rows for the given composite keys, read as columns only: the mrJson
+     * blobs are not materialized. findIds() and the property queries run the same
+     * filter in the same default order (by id), so the arrays align by index.
+     */
+    private fun existingRows(keys: Array<String>): Map<String, ExistingRow> {
+        val rows = HashMap<String, ExistingRow>()
+        mrCacheStore.query(MergeRequestCache_.compositeKey.oneOf(keys))
+            .build()
+            .use { q ->
+                val ids = q.findIds()
+                val compositeKeys = q.property(MergeRequestCache_.compositeKey).findStrings()
+                val cachedAts = q.property(MergeRequestCache_.cachedAt).findLongs()
+                val states = q.property(MergeRequestCache_.mrState).findStrings()
+                for (i in compositeKeys.indices) {
+                    rows[compositeKeys[i]] = ExistingRow(ids[i], cachedAts[i], states[i])
+                }
+            }
+        return rows
+    }
+
+    /**
+     * Check if JSON cache is valid. Only merged/closed MRs are cached for good;
+     * opened MRs have no cached copy (legacy opened rows are removed by the refresh).
      */
     private fun isValidCache(cached: MergeRequestCache, mrState: String): Boolean {
         return when (mrState.lowercase()) {
             "merged" -> true
             "closed" -> true
-            "opened" -> {
-                val now = System.currentTimeMillis()
-                now - cached.cachedAt < openedMrTtlMs
-            }
             else -> false
         }
     }
 
+    /** Columns of an existing cache row needed to decide an upsert, without the JSON blob. */
+    private data class ExistingRow(
+        val objectBoxId: Long,
+        val cachedAt: Long,
+        val mrState: String,
+    )
+
+    /** An update to apply to an existing row, decided outside the write tx. */
+    private data class RowUpdate(
+        val objectBoxId: Long,
+        val readCachedAt: Long,
+        val mrState: String,
+        val mrJson: String,
+    )
+
     companion object {
+        // Clock tolerance when comparing an MR's updatedAt with a row's cachedAt: a
+        // few minutes of client/server skew must not turn a real update into a skip.
+        private const val CLOCK_TOLERANCE_MS = 60L * 60 * 1000
+
+        // MRs per read/write transaction pair in refreshMrsFromList.
+        private const val REFRESH_BATCH_SIZE = 500
+
         fun create(): MergeRequestLocalSource {
             val store = com.suenara.gitlabstats.storage.Box.store
             return MergeRequestLocalSource(
                 store = store,
-                mrCacheStore = store.boxFor()
+                mrCacheStore = store.boxFor(),
+                snapshotStore = store.boxFor()
             )
         }
     }

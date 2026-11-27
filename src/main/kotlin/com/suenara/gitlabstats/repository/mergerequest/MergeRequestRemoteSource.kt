@@ -70,6 +70,7 @@ class MergeRequestRemoteSource(
         createdBefore?.let { append("&created_before=$it") }
         mergedAfter?.let { append("&merged_after=$it") }
         mergedBefore?.let { append("&merged_before=$it") }
+        updatedAfter?.let { append("&updated_after=$it") }
     }
 
     data class Query(
@@ -85,6 +86,7 @@ class MergeRequestRemoteSource(
         val createdBefore: String? = null,
         val mergedAfter: String? = null,
         val mergedBefore: String? = null,
+        val updatedAfter: String? = null,
     ) {
 
         enum class OrderBy(val attribute: String) {

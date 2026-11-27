@@ -3,6 +3,9 @@ package com.suenara.gitlabstats.repository.mergerequest
 import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.ApprovalStatus
 import com.suenara.gitlabstats.model.MergeRequest
+import com.suenara.gitlabstats.network.ApiException
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 class MergeRequestRepository(
     private val remoteSource: MergeRequestRemoteSource,
@@ -10,10 +13,15 @@ class MergeRequestRepository(
     private val approvalLocalSource: ApprovalLocalSource? = null
 ) {
 
+    // Combined list snapshots keyed by project, memoized for this repository instance
+    // (one instance per action). Windows of one action run sequentially through the
+    // same instance, so they share a single cache read + delta + opened fetch. Parallel
+    // actions each own an instance, so this does not deduplicate across actions - the
+    // cache/marker writes handle that concurrency (see refreshMrsFromList).
+    private val windowedSnapshots = ConcurrentHashMap<Long, List<MergeRequest>>()
+
     /**
-     * Get all merge requests for a project.
-     * For merged/closed MRs: use cache if available.
-     * For opened MRs: always fetch from API.
+     * Get all merge requests for a project straight from the API (no caching).
      */
     suspend fun getAll(projectId: Long): List<MergeRequest> {
         return remoteSource.getAll(projectId)
@@ -21,12 +29,24 @@ class MergeRequestRepository(
 
     /**
      * Get all merge requests with a specific query.
-     * Implements Cache-Aside pattern for merged/closed MRs.
      *
-     * Optimized: When query.state = ALL, tries to use cached merged MRs first,
-     * because 95%+ of all MRs are typically merged.
+     * Three paths, in order:
+     * 1. Windowed ALL queries (state=ALL with a date filter and no other filter) are
+     *    served from the cached non-opened snapshot plus an `updated_after` delta and all
+     *    currently opened MRs from the API; see [buildWindowedSnapshot]. When the
+     *    snapshot is unavailable the query falls through to the API path.
+     * 2. Queries with a specific state (merged/closed) try the cache first.
+     * 3. Everything else goes to the API; non-opened results are cached along the way.
      */
     suspend fun getAll(projectId: Long, query: MergeRequestRemoteSource.Query): List<MergeRequest> {
+        // Windowed ALL: cached non-opened snapshot + delta + opened. First, before the
+        // state-cache branch below (state=ALL would otherwise probe the cache for the
+        // non-existent "all" state).
+        if (localSource != null && query.isWindowedAllQuery()) {
+            loadWindowedSnapshot(projectId)?.let { return applyQueryFilters(it, query) }
+            // null - snapshot unavailable, fall through to the API path below.
+        }
+
         // For queries with specific state (merged/closed), try cache first
         if (query.state != null && query.state != MergeRequest.State.OPENED) {
             val cached = tryGetFromCache(projectId, query.state)
@@ -36,11 +56,11 @@ class MergeRequestRepository(
             }
         }
 
-        // Кеш для ALL-state запросов используется только без фильтров дат.
-        // При наличии фильтров дат:
-        // 1. Кеш может быть неполным (отсутствуют новые MR)
-        // 2. Кеш содержит только merged MR, пропуская opened/closed
-        // 3. Ранний возврат из кеша блокирует обновление данных через API
+        // ALL-state queries WITHOUT date filters keep the older early-return path: serve
+        // cached merged MRs directly. Windowed ALL queries (with dates) were handled by
+        // the snapshot path above; a dated query skips this branch and, if the snapshot
+        // was unavailable, falls through to the API - the cached merged set alone is not
+        // equivalent to state=all, so it must not serve a dated query.
         if (query.state == MergeRequest.State.ALL
             && query.createdAfter == null
             && query.createdBefore == null
@@ -70,6 +90,145 @@ class MergeRequestRepository(
             (query.createdAfter == null || mr.createdAt >= query.createdAfter) &&
             (query.createdBefore == null || mr.createdAt <= query.createdBefore)
         }
+    }
+
+    /**
+     * A state=ALL query with at least one date filter and no other filter. This is the
+     * exact set the snapshot path can reproduce: the non-opened cache plus delta plus
+     * opened cover every state, [applyQueryFilters] covers the dates and authorId. Any
+     * uncovered filter means "not windowed" so the query goes to the API unchanged.
+     */
+    private fun MergeRequestRemoteSource.Query.isWindowedAllQuery(): Boolean =
+        state == MergeRequest.State.ALL &&
+            (createdAfter != null || createdBefore != null) &&
+            search == null && authorUsername == null && approvedById == null && approved == null &&
+            mergedAfter == null && mergedBefore == null && updatedAfter == null &&
+            orderBy == null && ascendingSort == null
+
+    /**
+     * Memoized combined snapshot of a project for this repository instance.
+     * Returns null when the snapshot cannot be built (caller falls back to the API).
+     */
+    private suspend fun loadWindowedSnapshot(projectId: Long): List<MergeRequest>? {
+        windowedSnapshots[projectId]?.let { return it }
+        val built = buildWindowedSnapshot(projectId) ?: return null
+        // putIfAbsent in case of an unexpected parallel build on the same instance;
+        // a repeated build is idempotent, so either list is fine.
+        return windowedSnapshots.putIfAbsent(projectId, built) ?: built
+    }
+
+    /**
+     * Build the combined list: cached non-opened MRs, all current opened MRs and the
+     * delta of MRs updated since the snapshot marker. Delta updates are written back to
+     * the cache before the marker moves, so a later warm run (or the next window) sees
+     * them too.
+     *
+     * Returns null when the snapshot cannot be trusted (marker missing/future, cache
+     * read or delta query failed) - the caller then uses the plain API path.
+     */
+    private suspend fun buildWindowedSnapshot(projectId: Long): List<MergeRequest>? {
+        val local = localSource ?: return null
+        val now = System.currentTimeMillis()
+
+        val markerTime = try {
+            local.getListSnapshotTime(projectId)
+        } catch (e: Exception) {
+            L.warn("MR snapshot marker read failed project=$projectId: ${e.message}")
+            null
+        }
+        if (markerTime == null || markerTime > now + MARKER_FUTURE_TOLERANCE_MS) {
+            return coldSnapshot(projectId, local)
+        }
+
+        val cached = try {
+            local.getNonOpenedMrsFromCache(projectId)
+        } catch (e: Exception) {
+            L.warn("MR snapshot cache read failed project=$projectId: ${e.message}")
+            return null
+        }
+        if (cached.undecodableIds.isNotEmpty()) {
+            L.warn("MR snapshot project=$projectId: ${cached.undecodableIds.size} undecodable cache row(s), refetching")
+            try {
+                local.deleteMrsFromCache(cached.undecodableIds)
+            } catch (e: Exception) {
+                L.warn("MR snapshot: failed to delete undecodable rows project=$projectId: ${e.message}")
+            }
+            return coldSnapshot(projectId, local)
+        }
+
+        // Opened first: an MR merged between the two requests is returned by the delta
+        // below and overwrites the opened copy.
+        val opened = remoteSource.getAll(projectId, MergeRequestRemoteSource.Query(state = MergeRequest.State.OPENED))
+
+        // Marker on the start of the delta request; the overlap absorbs the updated_after
+        // boundary, client/server clock skew and changes made during pagination.
+        val deltaStartedAt = System.currentTimeMillis()
+        val deltaStart = Instant.ofEpochMilli(markerTime - DELTA_OVERLAP_MS).toString()
+        val delta = try {
+            remoteSource.getAll(
+                projectId,
+                MergeRequestRemoteSource.Query(state = MergeRequest.State.ALL, updatedAfter = deltaStart)
+            )
+        } catch (e: ApiException) {
+            L.warn("MR delta query rejected project=$projectId: ${e.message}")
+            return null
+        }
+
+        // Persist the delta before moving the marker: otherwise an update would only fix
+        // the current run and the next delta (starting after this MR's updatedAt) would
+        // never return it again.
+        val persisted = try {
+            local.refreshMrsFromList(delta)
+        } catch (e: Exception) {
+            L.warn("MR snapshot delta persist failed project=$projectId: ${e.message}")
+            false
+        }
+        if (persisted) {
+            try {
+                local.putListSnapshot(projectId, deltaStartedAt)
+            } catch (e: Exception) {
+                L.warn("MR snapshot marker write failed project=$projectId: ${e.message}")
+            }
+        }
+
+        // Priority: delta > opened > cache.
+        val byId = LinkedHashMap<Long, MergeRequest>()
+        cached.mergeRequests.forEach { byId[it.id] = it }
+        opened.forEach { byId[it.id] = it }
+        delta.forEach { byId[it.id] = it }
+
+        L.info("MR snapshot project=$projectId cache=${cached.mergeRequests.size} opened=${opened.size} delta=${delta.size}")
+        return byId.values.toList()
+    }
+
+    /**
+     * Full listing of a project (the trust-building path): fetch every MR, reconcile the
+     * cache against it (insert new, update stale/legacy-opened rows, remove rows of now
+     * opened MRs) and, only if the cache write succeeded, record the marker at the start
+     * of the listing, so the cache is known complete up to that instant.
+     */
+    private suspend fun coldSnapshot(projectId: Long, local: MergeRequestLocalSource): List<MergeRequest> {
+        // Marker on the start of the listing: everything that changes afterwards is
+        // caught by the next delta, even if pagination takes minutes.
+        val startedAt = System.currentTimeMillis()
+        val all = remoteSource.getAll(projectId, MergeRequestRemoteSource.Query(state = MergeRequest.State.ALL))
+
+        val persisted = try {
+            local.refreshMrsFromList(all)
+        } catch (e: Exception) {
+            L.warn("MR snapshot cold persist failed project=$projectId: ${e.message}")
+            false
+        }
+        if (persisted) {
+            try {
+                local.putListSnapshot(projectId, startedAt)
+            } catch (e: Exception) {
+                L.warn("MR snapshot marker write failed project=$projectId: ${e.message}")
+            }
+        }
+
+        L.info("MR snapshot project=$projectId cold: ${all.size} MRs")
+        return all
     }
 
     suspend fun getAllWithState(projectId: Long, state: MergeRequest.State): List<MergeRequest> {
@@ -231,15 +390,25 @@ class MergeRequestRepository(
     }
 
     /**
-     * Cache non-opened MRs in a single write tx.
-     * Opened MRs are cached later via getWithChanges with full changes data,
-     * so they are skipped here to avoid overwriting; already-cached entries
-     * are left untouched (see putMrsToCacheIfAbsent).
+     * Cache non-opened MRs in a single write tx for the older API paths.
+     * Opened MRs are never cached; already-cached entries are left untouched
+     * (see putMrsToCacheIfAbsent), so rows that carry changes data are kept.
      */
     private fun cacheMergeRequests(mrs: List<MergeRequest>) {
         val source = localSource ?: return
         source.putMrsToCacheIfAbsent(
             mrs.filter { mr -> mr.state != MergeRequest.State.OPENED }
         )
+    }
+
+    companion object {
+        // Overlap subtracted from the snapshot marker when building the delta start:
+        // covers the exact updated_after boundary, client/server clock skew and changes
+        // made while the previous listing paginated. Re-fetching is idempotent.
+        private const val DELTA_OVERLAP_MS = 60L * 60 * 1000
+
+        // A marker further in the future than this (skewed clock, migrated database) is
+        // not trusted - the run does a full listing and rewrites the marker.
+        private const val MARKER_FUTURE_TOLERANCE_MS = 60L * 60 * 1000
     }
 }

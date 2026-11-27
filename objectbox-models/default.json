@@ -429,9 +429,28 @@
         }
       ],
       "relations": []
+    },
+    {
+      "id": "12:3632859711333125408",
+      "lastPropertyId": "2:4356336295785365274",
+      "name": "MrListSnapshot",
+      "properties": [
+        {
+          "id": "1:8689918089826680600",
+          "name": "projectId",
+          "type": 6,
+          "flags": 129
+        },
+        {
+          "id": "2:4356336295785365274",
+          "name": "completeAt",
+          "type": 6
+        }
+      ],
+      "relations": []
     }
   ],
-  "lastEntityId": "11:5364322968064476838",
+  "lastEntityId": "12:3632859711333125408",
   "lastIndexId": "8:5090876517849229576",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
