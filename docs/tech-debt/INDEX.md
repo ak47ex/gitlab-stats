@@ -54,6 +54,7 @@
 - [td-062](td-062-url-scheme-silently-upgraded.md) 🟡 `reliability` --url принимает http:// и молча подменяет схему на https; сообщения и доки не говорят, какие схемы срезаются
 - [td-064](td-064-ratelimiter-kdoc-vs-dropped-td047.md) 🟡 `reliability` KDoc RateLimiter описывает риск ~5.4ч против 5-часового лимита CI, хотя td-047 удалён как снятый кэш-работой
 - [td-065](td-065-barehost-no-tests.md) 🟡 `testing` bareHost (схема/userinfo/path) не покрыт тестами и уже пережил три раунда правок
+- [td-066](td-066-ci-hang-cause-unestablished.md) 🟠 `reliability` Причина молчаливых зависаний CI не установлена: премис ad6748f (send() не прерывается) ложен, нужен thread dump
 
 ## llm/
 
