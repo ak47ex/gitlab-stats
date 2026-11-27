@@ -134,12 +134,25 @@ class MergeRequestLocalSource private constructor(
         store.callInTx { mrCacheStore.removeByIds(objectBoxIds) }
     }
 
-    /** Start instant (epoch millis) of the last complete non-opened listing, or null if there is none. */
+    /**
+     * Drop the list snapshot marker of a project, so the next run no longer trusts the
+     * cache and rebuilds it with a full listing.
+     */
+    fun deleteListSnapshot(projectId: Long) {
+        store.callInTx { snapshotStore.remove(projectId) }
+    }
+
+    /**
+     * Start instant (epoch millis) of the listing whose cache write last made the
+     * non-opened cache complete, or null if there is none.
+     */
     fun getListSnapshotTime(projectId: Long): Long? =
         store.callInReadTx { snapshotStore.get(projectId) }?.completeAt
 
     /**
-     * Record the start instant of a complete listing.
+     * Record the start instant of a listing - a full listing or a warm `updated_after`
+     * delta, whichever last rewrote the non-opened cache - after its cache write
+     * succeeded. The marker therefore never runs ahead of the cached content.
      *
      * Plain overwrite, not max: a marker far in the future (skewed clock, migrated
      * database) must be resettable to a sane value, otherwise every run would stay cold.
@@ -271,18 +284,25 @@ class MergeRequestLocalSource private constructor(
      * rows are rewritten with the incoming data (preserving cached `changes` /
      * `changesCount`), and cached rows of MRs that are opened now are removed.
      *
-     * An existing row is updated only when its stored state differs from the incoming
-     * one or the MR was updated at or after the row was cached (within
-     * [CLOCK_TOLERANCE_MS]); otherwise it is skipped, so a warm refresh does not
-     * rewrite the whole cache. JSON is decoded only for rows that are actually updated
-     * and encoding happens outside the write transaction.
+     * Whether an existing row may be skipped depends on [skipUnchangedRows]:
+     * - A full listing passes true. An existing row whose stored state matches and
+     *   whose MR was updated before the row was cached (within [CLOCK_TOLERANCE_MS])
+     *   is left as is, so a warm refresh does not rewrite the whole cache. A change
+     *   that gate skips is still picked up by the next delta.
+     * - A delta passes false: the delta is by definition the set of changed MRs, so
+     *   every existing row in it is rewritten. Skipping here would let a genuine
+     *   update (opened while merged, say) miss the cache forever once the marker
+     *   moves past it.
+     *
+     * JSON is decoded only for rows that are actually updated and encoding happens
+     * outside the write transaction.
      *
      * Returns true when everything that had to be written was written. False - an
      * encode failure, or a row changed by a concurrent writer between the read and
      * write transactions - tells the caller to keep its snapshot marker where it is,
      * so the next run fetches the same delta again instead of losing an update.
      */
-    fun refreshMrsFromList(mrs: List<MergeRequest>): Boolean {
+    fun refreshMrsFromList(mrs: List<MergeRequest>, skipUnchangedRows: Boolean): Boolean {
         if (mrs.isEmpty()) return true
 
         // First MR wins on a duplicate key, matching putMrsToCacheIfAbsent.
@@ -294,7 +314,7 @@ class MergeRequestLocalSource private constructor(
         val now = System.currentTimeMillis()
         var allPersisted = true
         for (batch in distinct.entries.chunked(REFRESH_BATCH_SIZE)) {
-            if (!refreshBatch(batch, now)) allPersisted = false
+            if (!refreshBatch(batch, now, skipUnchangedRows)) allPersisted = false
         }
         return allPersisted
     }
@@ -305,7 +325,11 @@ class MergeRequestLocalSource private constructor(
      * JSON only for rows that are updated and re-checks both inserted keys and the
      * cached timestamps of updated rows inside the write tx.
      */
-    private fun refreshBatch(batch: List<Map.Entry<String, MergeRequest>>, now: Long): Boolean {
+    private fun refreshBatch(
+        batch: List<Map.Entry<String, MergeRequest>>,
+        now: Long,
+        skipUnchangedRows: Boolean,
+    ): Boolean {
         val keys = batch.map { it.key }.toTypedArray()
         val existing = store.callInReadTx { existingRows(keys) }
 
@@ -323,7 +347,7 @@ class MergeRequestLocalSource private constructor(
                 continue
             }
 
-            if (row != null && !needsUpdate(mr, row)) continue
+            if (skipUnchangedRows && row != null && !needsUpdate(mr, row)) continue
 
             val mrToEncode = if (row != null) withPreservedChanges(mr, row.objectBoxId) else mr
             val mrJson = try {
@@ -399,10 +423,11 @@ class MergeRequestLocalSource private constructor(
     }
 
     /**
-     * Whether an existing row should be rewritten with the incoming MR: a different
-     * state, or the MR updated at/after the row was cached (with the clock tolerance).
-     * An unparseable timestamp is treated as an update - a missed genuine change is a
-     * silent loss, while a needless rewrite just re-stores the same data.
+     * Whether an existing row of a full listing should be rewritten with the incoming
+     * MR: a different state, or the MR updated at/after the row was cached (with the
+     * clock tolerance). Only the full-listing gate uses this; a delta rewrites every
+     * row. An unparseable timestamp is treated as an update - a missed genuine change
+     * is a silent loss, while a needless rewrite just re-stores the same data.
      */
     private fun needsUpdate(mr: MergeRequest, row: ExistingRow): Boolean {
         if (row.mrState != mr.state.name.lowercase()) return true
@@ -499,8 +524,10 @@ class MergeRequestLocalSource private constructor(
     )
 
     companion object {
-        // Clock tolerance when comparing an MR's updatedAt with a row's cachedAt: a
-        // few minutes of client/server skew must not turn a real update into a skip.
+        // Tolerance when comparing an MR's updatedAt with a row's cachedAt: a full-listing
+        // row is skipped only when the MR predates the row's write by more than this. One
+        // hour also covers a client clock running up to an hour ahead. Used only by the
+        // full-listing gate in needsUpdate; a delta rewrites its rows regardless.
         private const val CLOCK_TOLERANCE_MS = 60L * 60 * 1000
 
         // MRs per read/write transaction pair in refreshMrsFromList.

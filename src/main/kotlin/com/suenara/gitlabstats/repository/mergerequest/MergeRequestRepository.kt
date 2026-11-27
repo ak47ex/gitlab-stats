@@ -18,6 +18,11 @@ class MergeRequestRepository(
     // same instance, so they share a single cache read + delta + opened fetch. Parallel
     // actions each own an instance, so this does not deduplicate across actions - the
     // cache/marker writes handle that concurrency (see refreshMrsFromList).
+    //
+    // Per instance, not process-wide, on purpose: a global map would share one piece of
+    // mutable state across every report run and hold the lists of every project in
+    // memory for the life of the process. This one lives only as long as the action,
+    // and an action that spans several projects keeps their lists only until it ends.
     private val windowedSnapshots = ConcurrentHashMap<Long, List<MergeRequest>>()
 
     /**
@@ -93,10 +98,12 @@ class MergeRequestRepository(
     }
 
     /**
-     * A state=ALL query with at least one date filter and no other filter. This is the
-     * exact set the snapshot path can reproduce: the non-opened cache plus delta plus
-     * opened cover every state, [applyQueryFilters] covers the dates and authorId. Any
-     * uncovered filter means "not windowed" so the query goes to the API unchanged.
+     * A state=ALL query with dates and only the filters [applyQueryFilters] reproduces
+     * (dates and authorId). This is the exact set the snapshot path can build: the
+     * non-opened cache plus delta plus opened cover every state, and client-side
+     * filtering covers the dates and authorId. Any other filter (search, username,
+     * approvals, merged/updated bounds, ordering) means "not windowed" so the query
+     * goes to the API unchanged.
      */
     private fun MergeRequestRemoteSource.Query.isWindowedAllQuery(): Boolean =
         state == MergeRequest.State.ALL &&
@@ -123,8 +130,19 @@ class MergeRequestRepository(
      * the cache before the marker moves, so a later warm run (or the next window) sees
      * them too.
      *
-     * Returns null when the snapshot cannot be trusted (marker missing/future, cache
-     * read or delta query failed) - the caller then uses the plain API path.
+     * Returns null when the caller should fall back to the plain API path:
+     * - the non-opened cache read fails;
+     * - the delta query is rejected by the API ([ApiException]).
+     *
+     * A full listing ([coldSnapshot]) is built instead when the snapshot marker is
+     * missing, unreadable, or further in the future than allowed, and when cached rows
+     * fail to decode (the marker is dropped first, so a failed listing does not leave
+     * deleted rows under a trusted marker).
+     *
+     * Failures of the transport itself (I/O, 5xx, exhausted 429, timeout) on the opened
+     * query, the delta query or the full listing are not caught here: they propagate and
+     * fail the report loudly, because an incomplete MR list must not be presented as
+     * complete.
      */
     private suspend fun buildWindowedSnapshot(projectId: Long): List<MergeRequest>? {
         val local = localSource ?: return null
@@ -148,6 +166,17 @@ class MergeRequestRepository(
         }
         if (cached.undecodableIds.isNotEmpty()) {
             L.warn("MR snapshot project=$projectId: ${cached.undecodableIds.size} undecodable cache row(s), refetching")
+            // Drop the marker before touching the rows. The cold path below can still
+            // fail (listing throws, persist returns false); with the marker gone the
+            // next warm run fetches the full listing again and restores these rows.
+            // Deleting them under a live marker would lose them for good - the delta
+            // never returns an MR whose updatedAt is older than the marker.
+            try {
+                local.deleteListSnapshot(projectId)
+            } catch (e: Exception) {
+                L.warn("MR snapshot: failed to drop marker project=$projectId: ${e.message}")
+                return null
+            }
             try {
                 local.deleteMrsFromCache(cached.undecodableIds)
             } catch (e: Exception) {
@@ -176,9 +205,11 @@ class MergeRequestRepository(
 
         // Persist the delta before moving the marker: otherwise an update would only fix
         // the current run and the next delta (starting after this MR's updatedAt) would
-        // never return it again.
+        // never return it again. Every row of the delta is rewritten (skipUnchangedRows =
+        // false) - the delta is exactly the set of changed MRs, so a skip would drop a
+        // genuine change for good once the marker moves past it.
         val persisted = try {
-            local.refreshMrsFromList(delta)
+            local.refreshMrsFromList(delta, skipUnchangedRows = false)
         } catch (e: Exception) {
             L.warn("MR snapshot delta persist failed project=$projectId: ${e.message}")
             false
@@ -213,8 +244,11 @@ class MergeRequestRepository(
         val startedAt = System.currentTimeMillis()
         val all = remoteSource.getAll(projectId, MergeRequestRemoteSource.Query(state = MergeRequest.State.ALL))
 
+        // A full listing may skip rows that already match (skipUnchangedRows = true): it
+        // rewrites the whole cache otherwise, and a change it skips is recovered by the
+        // next delta.
         val persisted = try {
-            local.refreshMrsFromList(all)
+            local.refreshMrsFromList(all, skipUnchangedRows = true)
         } catch (e: Exception) {
             L.warn("MR snapshot cold persist failed project=$projectId: ${e.message}")
             false

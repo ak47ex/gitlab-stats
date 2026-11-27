@@ -36,6 +36,7 @@
 
 - [td-038](td-038-mr-cache-put-if-absent-no-test.md) 🟡 `testing` Инвариант put-if-absent MR-кэша (не перезаписывать changes-записи) не покрыт тестом; тест-инфраструктуры в проекте нет
 - [td-046](td-046-getapprovescount-non200-as-zero.md) 🟡 `reliability` getApprovesCount трактует не-200 ответ как 0 одобрений - рейтинг ревьюеров молча обнуляется
+- [td-049](td-049-mr-list-cache-not-instance-bound.md) 🟡 `security` Список MR из кэша и маркер снимка ключуются только projectId - смена --url в той же рабочей директории смешивает данные инстансов
 ## model/
 
 ## network/
