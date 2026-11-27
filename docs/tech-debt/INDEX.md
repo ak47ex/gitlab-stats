@@ -35,6 +35,7 @@
 ## repository/
 
 - [td-038](td-038-mr-cache-put-if-absent-no-test.md) 🟡 `testing` Инвариант put-if-absent MR-кэша (не перезаписывать changes-записи) не покрыт тестом; тест-инфраструктуры в проекте нет
+- [td-046](td-046-getapprovescount-non200-as-zero.md) 🟡 `reliability` getApprovesCount трактует не-200 ответ как 0 одобрений - рейтинг ревьюеров молча обнуляется
 ## model/
 
 ## network/
@@ -44,7 +45,10 @@
 
 - [td-039](td-039-ratelimiter-rps-not-enforced.md) 🟡 `design` RateLimiter не держит hard rps-кап: семафор+delay дают только конкурентность ~permits/(rtt+delay), не rps
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
-- [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` 429 после исчерпания ретраев возвращается значением и глотается runCatching - отчёт генерируется с неполными per-MR данными
+- [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` Исчерпанный 429/5xx глотается runCatching у per-MR потребителей - отчёт генерируется с неполными per-MR данными
+- [td-045](td-045-public-execute-bypasses-retries.md) 🟢 `reliability` Публичный GitlabApi.execute(Request) минует ретраи, лимитер и счётчик попыток (вызовов пока нет)
+- [td-047](td-047-permits-10-cold-run-exceeds-ci-limit.md) 🟡 `performance` Откат лимитера к 10 пермитам возвращает ~20 req/s и холодный прогон ~5.4ч при 5-часовом лимите CI
+- [td-048](td-048-raw-uri-in-exception-leaks-userinfo.md) 🟡 `security` Сырой URI в тексте исключения и логе может вынести userinfo (PAT из --url) и query-параметры в логи CI
 
 ## storage/
 

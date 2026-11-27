@@ -12,7 +12,7 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Проблема
 
-Класс называется RateLimiter, но параметр `permits` (дефолт 30) задаёт только число
+Класс называется RateLimiter, но параметр `permits` (дефолт 10) задаёт только число
 пермитов семафора: это ограничение одновременных in-flight запросов, а не
 requests-per-second. Pacing-задержка (1000/permits мс) тормозит только собственный цикл
 каждого вызывающего. Агрегированная скорость при насыщенном семафоре равна
@@ -25,9 +25,9 @@ permits/(rtt + delayMs): при CI rtt ~400 мс это ~69 rps, а при rtt -
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:21-23` - параметр `permits` (дефолт 30) задаёт пермиты семафора и delay = 1000/permits, KDoc (:12-19) описывает это как concurrency cap
+- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:21-23` - параметр `permits` (дефолт 10) задаёт пермиты семафора и delay = 1000/permits, KDoc (:12-19) описывает это как concurrency cap
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - реализация semaphore+delay, реальный кап permits/(rtt+delayMs)
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:35` - единственный боевой потребитель, `RateLimiter()` с дефолтными 30 пермитами
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:35` - единственный боевой потребитель, `RateLimiter()` с дефолтными 10 пермитами
 
 ## Предлагаемое решение
 

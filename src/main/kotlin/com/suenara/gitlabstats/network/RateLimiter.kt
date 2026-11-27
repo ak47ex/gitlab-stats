@@ -11,11 +11,18 @@ import kotlin.math.max
  *
  * @param permits Number of concurrent request permits (default: 10). This is a
  *   concurrency cap, not a hard requests-per-second cap: the aggregate rate is
- *   permits / (rtt + delayMs) and depends on round-trip time. Raising it to 30
- *   drew HTTP 429 from the target GitLab instance within minutes (248 rate
- *   limited responses in one run), so 10 is the value verified clean against
- *   that server's limits. Prefer reducing the number of requests over raising
- *   this ceiling.
+ *   permits / (rtt + delayMs) and depends on round-trip time. At 10 permits a
+ *   cold full run against the target GitLab instance got no HTTP 429 responses,
+ *   whereas raising the ceiling to 30 drew 248 rate limited responses in a
+ *   single run. The rate rises as rtt falls, so 10 is clean only for that
+ *   instance at the CI round-trip; a faster link or another server with a
+ *   stricter limit is not guaranteed to stay under the limit, so check the
+ *   target instance's limit if it has rate limiting enabled.
+ *
+ *   The low ceiling costs speed: at the CI round-trip of ~400 ms, 10 permits cap
+ *   a cold full run at ~20 requests per second, which takes ~5.4 hours against
+ *   the 5-hour CI limit. Hence prefer reducing the number of requests over
+ *   raising this ceiling.
  */
 class RateLimiter(private val permits: Int = 10) {
     private val semaphore = Semaphore(permits)

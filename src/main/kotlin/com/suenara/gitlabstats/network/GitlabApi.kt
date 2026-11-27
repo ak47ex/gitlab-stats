@@ -198,13 +198,18 @@ class GitlabApi(
                         result.code == 429 -> {
                             val backoff = retryAfterMillis(result)
                             if (!scheduleRetry("Rate limited with HTTP 429", backoff)) {
-                                // Не отдавать не-200 вызывающему: он примет тело ошибки
-                                // за данные и отчёт молча выйдет неполным. Падение громкое.
+                                L.error("Giving up after $MAX_RETRIES retries on HTTP 429: ${httpRequest.uri()}")
+                                // Ретраи 429 исчерпаны: не отдаём не-200 вызывающему -
+                                // он принял бы тело ошибки за данные и отчёт молча вышел бы
+                                // неполным. Отказ остаётся в логе выше; исключение прерывает
+                                // лишь тех вызывающих, кто его не глотает (per-MR потребители
+                                // пока оборачивают запрос в runCatching).
                                 throw IOException("Rate limited with HTTP 429 after $MAX_RETRIES retries: ${httpRequest.uri()}")
                             }
                         }
                         result.code >= 500 -> {
                             if (!scheduleRetry("Request failed with HTTP ${result.code}")) {
+                                L.error("Giving up after $MAX_RETRIES retries on HTTP ${result.code}: ${httpRequest.uri()}")
                                 throw IOException("Request failed with HTTP ${result.code} after $MAX_RETRIES retries: ${httpRequest.uri()}")
                             }
                         }
