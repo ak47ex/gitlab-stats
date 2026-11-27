@@ -114,16 +114,19 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 }
 
 /**
- * Watchdog for the silent CI hangs (td-066): when requests are in flight but nothing
- * has completed for [STALL_MS], dump every thread's stack to the log. The dumps show
- * whether the run is stuck inside the HTTP client, in ObjectBox or in report code -
- * information a stuck job otherwise loses entirely.
+ * Watchdog for the silent CI hangs (td-066): when requests are in flight and none of them
+ * has started or completed for ten minutes, dump every thread's stack to the log. The dump
+ * shows what the run was doing while an HTTP exchange was stuck. A hang outside the HTTP
+ * path - ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the
+ * RateLimiter permit - leaves no exchanges in flight, so it produces no dump.
  */
 private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
+    val maxDumps = 3
     Thread({
         var lastDump = 0L
+        var dumpsMade = 0
         while (true) {
             try {
                 Thread.sleep(60_000L)
@@ -131,17 +134,31 @@ private fun startHangWatchdog(api: GitlabApi) {
                 val idle = api.sinceLastActivityMillis()
                 val now = System.currentTimeMillis()
                 if (inFlight > 0 && idle > stallMs && now - lastDump > repeatMs) {
+                    if (dumpsMade >= maxDumps) {
+                        // Each dump is hundreds of lines; repeating it for the whole stuck
+                        // window (up to the stuck-killer, ~100 min) gets the CI log trimmed
+                        // and loses the first dump, the one taken when the hang began.
+                        L.warn("WATCHDOG: further dumps suppressed")
+                        return@Thread
+                    }
+                    dumpsMade++
                     lastDump = now
-                    L.warn("WATCHDOG: no HTTP completion for ${idle / 1000}s, in-flight=$inFlight - thread dump follows")
+                    L.warn("WATCHDOG: no HTTP activity for ${idle / 1000}s, in-flight=$inFlight - thread dump follows")
                     Thread.getAllStackTraces().forEach { (thread, stack) ->
-                        L.warn("WATCHDOG thread '${thread.name}' state=${thread.state}")
-                        stack.forEach { L.warn("    at $it") }
+                        val dump = buildString {
+                            append("WATCHDOG thread '${thread.name}' state=${thread.state}")
+                            stack.forEach { append("\n    at $it") }
+                        }
+                        L.warn(dump)
                     }
                 }
             } catch (e: InterruptedException) {
                 return@Thread
             } catch (e: Throwable) {
-                // The watchdog must never take the run down.
+                // The watchdog must never take the run down, but silence here reads as
+                // "no hang happened" - the opposite of the tool's purpose. Report on the raw
+                // stderr instead of L: the log call may be the thing that just failed.
+                System.err.println("WATCHDOG: dump failed: $e")
             }
         }
     }, "hang-watchdog").apply {

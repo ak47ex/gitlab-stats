@@ -40,13 +40,19 @@ class GitlabApi(
     private val requestsMade = AtomicLong()
 
     // Диагностика молчаливых зависаний в CI (td-066): сколько обменов сейчас в полёте
-    // и когда завершился последний. Watchdog в Main читает их, чтобы отличить «долго
-    // считаем» от «застряли на сети», и снять стеки потоков в момент залипания.
+    // и когда начался или завершился последний. Watchdog в Main читает их, чтобы отличить
+    // «долго считаем» от «застряли на сети», и снять стеки потоков в момент залипания.
     private val inFlight = java.util.concurrent.atomic.AtomicInteger()
     private val lastActivityAt = AtomicLong(System.currentTimeMillis())
 
     fun inFlightCount(): Int = inFlight.get()
 
+    /**
+     * Время с последнего старта или завершения физического обмена с GitLab. До первого
+     * обмена отсчёт идёт от конструирования объекта. Учитываются только обмены этого
+     * клиента: запросы LLM (свой HttpClient) и локальные фазы (ObjectBox, генерация
+     * отчётов) метку не сдвигают.
+     */
     fun sinceLastActivityMillis(): Long = System.currentTimeMillis() - lastActivityAt.get()
 
     private val apiUrl = "https://${bareHost(gitlabUrl)}/api/v4"
@@ -171,6 +177,9 @@ class GitlabApi(
         } else {
             HttpResponse.BodyHandlers.ofString()
         }
+        // Метка выставляется до инкремента, чтобы watchdog не увидел inFlight > 0
+        // со старым штампом и не принял только что начатый обмен за зависание.
+        lastActivityAt.set(System.currentTimeMillis())
         inFlight.incrementAndGet()
         return try {
             client.send(request, bodyHandler).let { ResponseImpl(it) }
