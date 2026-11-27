@@ -204,13 +204,13 @@ class GitlabApi(
                                 // неполным. Отказ остаётся в логе выше; исключение прерывает
                                 // лишь тех вызывающих, кто его не глотает (per-MR потребители
                                 // пока оборачивают запрос в runCatching).
-                                throw IOException("Rate limited with HTTP 429 after $MAX_RETRIES retries: ${httpRequest.uri()}")
+                                throw RetryExhaustedException("Rate limited with HTTP 429 after $MAX_RETRIES retries: ${httpRequest.uri()}")
                             }
                         }
                         result.code >= 500 -> {
                             if (!scheduleRetry("Request failed with HTTP ${result.code}")) {
                                 L.error("Giving up after $MAX_RETRIES retries on HTTP ${result.code}: ${httpRequest.uri()}")
-                                throw IOException("Request failed with HTTP ${result.code} after $MAX_RETRIES retries: ${httpRequest.uri()}")
+                                throw RetryExhaustedException("Request failed with HTTP ${result.code} after $MAX_RETRIES retries: ${httpRequest.uri()}")
                             }
                         }
                         // Постоянные сбои (4xx кроме 429, неожиданные 3xx): повтор
@@ -226,14 +226,22 @@ class GitlabApi(
                     // наружу из suspend-функции его выпускать нельзя, upstream трактует
                     // его как отмену корутины и роняет весь батч. Маппим в IOException.
                     if (!scheduleRetry("Request timed out")) {
+                        L.error("Giving up after $MAX_RETRIES retries on request timeout: ${httpRequest.uri()}")
                         throw IOException("Request timed out after $MAX_RETRIES retries: ${httpRequest.uri()}", e)
                     }
+                } catch (e: RetryExhaustedException) {
+                    // Ветки 429/5xx уже написали L.error в ветке-источнике; здесь
+                    // только проброс, чтобы не удвоить запись при повторном перехвате.
+                    throw e
                 } catch (e: IOException) {
                     // Покрывает и HttpTimeoutException (timeout фазы заголовков), и
                     // обрывы соединения (connection reset / GOAWAY на мёртвом
                     // HTTP/2-соединении). Все запросы GET - идемпотентны, ретрай
                     // безопасен.
-                    if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}: ${e.message}")) throw e
+                    if (!scheduleRetry("Request failed with ${e.javaClass.simpleName}: ${e.message}")) {
+                        L.error("Giving up after $MAX_RETRIES retries on transport error (${e.javaClass.simpleName}): ${httpRequest.uri()}")
+                        throw e
+                    }
                 }
             }
             @Suppress("UNREACHABLE_CODE")
@@ -289,6 +297,12 @@ class GitlabApi(
         }
     }
 }
+
+// Исчерпание ретраев в ветках 429/5xx. Ветка-источник пишет L.error перед броском,
+// поэтому внешний цикл ловит это исключение отдельно и пробрасывает без повторного
+// лога - так каждое исчерпание оставляет в логе ровно одну error-строку. Наследник
+// IOException, поэтому потребители, ловящие IOException, его не различают.
+private class RetryExhaustedException(message: String) : IOException(message)
 
 
 suspend inline fun <reified T> GitlabApi.executeFor(request: GitlabApi.Request): T {

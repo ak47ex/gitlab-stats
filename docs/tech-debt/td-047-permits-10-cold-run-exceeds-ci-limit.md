@@ -23,14 +23,15 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 пермитов -> ~44 req/s -> ~2.5ч) не замерялось. Реального сокращения числа запросов
 (единственного устойчивого решения) коммит не содержит - только текст в commit message.
 
-Цифры времени прогона в KDoc коммит убрал (см. FIX по RateLimiter в verdict), но само
-противоречие "чисто по 429 vs не влезает по времени" остаётся: оба крайних значения по
-одному замеру проблему не решают.
+KDoc теперь фиксирует обе стороны компромисса - ~20 req/s и ~5.4 ч против 5-часового
+лимита CI; остаётся риск, что на холодном полном прогоне 10 пермитов не влезают в этот
+лимит. Противоречие "чисто по 429 vs не влезает по времени" остаётся: оба крайних значения
+по одному замеру проблему не решают.
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:20`, `:22` - `permits = 10`, `delayMs = 1000/permits`
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:36` - единственный потребитель `RateLimiter()`
+- `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:27`, `:29` - `permits = 10`, `delayMs = 1000/permits`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - единственный потребитель `RateLimiter()`, поле `rateLimiter`
 
 ## Предлагаемое решение
 

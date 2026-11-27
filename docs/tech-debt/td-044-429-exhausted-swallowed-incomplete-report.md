@@ -26,7 +26,7 @@ changes/discussions/approvals частично пустые. Неполнота 
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:198-209` - ветки 429 и >=500: после исчерпания ретраев бросают `IOException` и пишут `L.error`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt`, `RequestImpl.execute()` - ветки 429 и >=500: после исчерпания ретраев бросают `IOException` и пишут `L.error`
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GetFullUserStats.kt:93-101` - `runCatching { ... }.getOrNull()`
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GetReviewLeaderboard.kt:349-355`, `src/main/kotlin/com/suenara/gitlabstats/usecase/AggregateCrossTeamStats.kt:284-290` - те же `runCatching`
 

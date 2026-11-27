@@ -35,7 +35,7 @@ ActionController, потому что `concurrentMap` исключения не 
 - `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestRemoteSource.kt:46-53` - чтение `paginationTotalOrNull ?: 0L` без проверки `code`
 - `src/main/kotlin/com/suenara/gitlabstats/util/ApiUtils.kt` - `paginationTotalOrNull` = только заголовок `x-total`
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GetReviewersInfo.kt:57`, `:78` - рейтинг по этим числам
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:214` - ветка `else -> return result`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt`, `RequestImpl.execute()` - ветка `else -> return result`
 
 ## Предлагаемое решение
 

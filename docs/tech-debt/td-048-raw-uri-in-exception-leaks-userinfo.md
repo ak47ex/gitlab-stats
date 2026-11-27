@@ -19,11 +19,11 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 лог CI-джобы. Туда же уходят все query-параметры (`search=<username>`, `author_username` и
 т.п. - потенциально PII).
 
-Коммит d69b4e3 добавил два новых места, где в текст исключения интерполируется
-`${httpRequest.uri()}` (`GitlabApi.kt:205`, `:211`), а тот же сырой URI уже логируется в
-существующем `L.warn` внутри `scheduleRetry` (`GitlabApi.kt` ~180). Коммит не вводит класс
-проблемы заново (warn уже логировал URI на каждом ретрае), но расширяет его на путь
-исчерпания ретраев.
+Сырой `httpRequest.uri()` интерполируется сразу в несколько мест: `L.warn` в
+`scheduleRetry` (логировал URI на каждом ретрае и до коммита d69b4e3), а также `L.error` и
+`throw IOException` в ветках исчерпания ретраев. Коммит не вводит класс проблемы заново, но
+расширяет его: URI теперь попадает в лог и на уровне error, и в текст выброшенного
+исключения.
 
 Токен в штатном режиме живёт только в заголовке `Private-Token` и в URL не попадает, поэтому
 утечка требует нестандартного (но реалистичного) значения `--url` с userinfo; близкая
@@ -31,15 +31,16 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:35` - `apiUrl` = `"https://$gitlabUrl/api/v4"` без нормализации
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:205`, `:211` - новые `throw IOException("...: ${httpRequest.uri()}")`
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `scheduleRetry`, `L.warn("...: ${httpRequest.uri()}")`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `apiUrl` = `"https://$gitlabUrl/api/v4"` без нормализации
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt`, `RequestImpl.execute()` - `L.error` в ветках исчерпания ретраев и `throw IOException("...: ${httpRequest.uri()}")`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt`, `scheduleRetry` - `L.warn("...: ${httpRequest.uri()}")`
 
 ## Предлагаемое решение
 
 Один хелпер `safeUri()`, который убирает userinfo (`URI` + пересборка без `getUserInfo()`)
-и, при желании, оставляет только path и код статуса. Использовать его во всех sinks сразу:
-оба новых throw и существующий `L.warn` в `scheduleRetry`. Отдельно - нормализовать
+и, при желании, оставляет только path и код статуса. Санитизировать им ВСЕ места,
+интерполирующие `httpRequest.uri()`: `L.error` в ветках исчерпания ретраев, `throw` при
+исчерпании и `L.warn` в `scheduleRetry`. Отдельно - нормализовать
 `--url` при разборе аргументов (запретить/отклонить userinfo, требовать host-only).
 
 ## Риски если не исправить

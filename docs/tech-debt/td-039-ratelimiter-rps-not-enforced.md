@@ -16,8 +16,9 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 пермитов семафора: это ограничение одновременных in-flight запросов, а не
 requests-per-second. Pacing-задержка (1000/permits мс) тормозит только собственный цикл
 каждого вызывающего. Агрегированная скорость при насыщенном семафоре равна
-permits/(rtt + delayMs): при CI rtt ~400 мс это ~69 rps, а при rtt -> 0 доходит до
-~909 rps (при прежних 10 пермитах потолок был ~100 rps). Контракт "hard rps-кап" не
+permits/(rtt + delayMs): при дефолтных 10 пермитах и CI rtt ~400 мс это ~20 rps, а при
+rtt -> 0 - ~100 rps (исторический замер при 30 пермитах давал ~69 rps при rtt 400 мс и
+~909 rps при rtt -> 0). Контракт "hard rps-кап" не
 выполняется ни до коммита 94b5722, ни после: коммит лишь сдвинул фактический потолок
 (permits/(rtt+delay) -> permits/rtt); регрессия pacing устраняется отдельным фиксом
 (возврат delay под пермит с release в finally), но остаточный разрыв "имя обещает rps,
@@ -27,7 +28,7 @@ permits/(rtt + delayMs): при CI rtt ~400 мс это ~69 rps, а при rtt -
 
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:21-23` - параметр `permits` (дефолт 10) задаёт пермиты семафора и delay = 1000/permits, KDoc (:12-19) описывает это как concurrency cap
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt` - реализация semaphore+delay, реальный кап permits/(rtt+delayMs)
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:35` - единственный боевой потребитель, `RateLimiter()` с дефолтными 10 пермитами
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - единственный боевой потребитель, поле `rateLimiter` инициализируется `RateLimiter()` с дефолтными 10 пермитами
 
 ## Предлагаемое решение
 
