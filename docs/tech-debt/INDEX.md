@@ -71,3 +71,4 @@
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
 - [td-061](td-061-readme-missing-generate-script.md) 🟡 `cleanup` README велит запускать generate-monthly-report.sh, которого нет в репозитории
 - [td-063](td-063-td061-record-form-inconsistent.md) 🟢 `cleanup` Запись td-061 выбивается из конвенций очереди - ссылка диапазоном строк и module docs при разделе инфры
+- [td-067](td-067-hang-watchdog-dump-budget-no-reset.md) 🟡 `reliability` Бюджет дампов hang-watchdog (maxDumps=3) не сбрасывается, после исчерпания поток завершается навсегда - позднее зависание остаётся без дампа
