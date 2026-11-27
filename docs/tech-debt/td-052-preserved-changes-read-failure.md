@@ -28,9 +28,9 @@ previous row yields the incoming MR as is - the row is being repaired»), то �
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt:450-460` - try/catch вокруг `store.callInReadTx { mrCacheStore.get(objectBoxId) }`
-- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt:354-372` - вызывающий код кодирует MR и добавляет его в `updates`
-- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt:370-424` - write-tx не выставляет `allPersisted=false` для такого случая, маркер двигается
+- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt` - try/catch вокруг `store.callInReadTx` в `withPreservedChanges` (номера строк не указаны: сдвигаются правками)
+- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt` - цикл кодирования в `refreshBatch` добавляет MR в `updates`
+- `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestLocalSource.kt` - `store.callInTx` в конце `refreshBatch` не выставляет `allPersisted=false` для такого случая, маркер двигается
 
 ## Предлагаемое решение
 

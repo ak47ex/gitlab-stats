@@ -18,17 +18,14 @@ import java.time.ZoneOffset
  * so the repository can serve a list from the cache plus an `updated_after` delta.
  *
  * Every Box access goes through callInReadTx/callInTx: a bare Box.get/getAll
- * outside a transaction makes ObjectBox attach a thread-local reader to the
- * calling thread, and coroutines on Dispatchers.IO churn through hundreds of
- * threads, each leaking its reader slot until GC. The finalizer releases the
- * native handle from a foreign thread - ObjectBox logs
- * `destroying inactive transaction in non-owner thread`, and once the reader
- * pool is exhausted the store hits MDB_READERS_FULL (Storage error -30790).
+ * outside a transaction attaches a thread-local reader to the calling thread,
+ * and coroutines on Dispatchers.IO churn through hundreds of threads. The
+ * reader is released by the GC finalizer from a foreign thread, ObjectBox logs
+ * `destroying inactive transaction in non-owner thread`, the slot is not
+ * returned to the pool, and once the pool is exhausted the store hits
+ * MDB_READERS_FULL (Storage error -30790).
  *
- * Every query is closed via use{} for the same reason: an unclosed Query
- * leaks a reader slot, the GC finalizer closes the native cursor from another
- * thread, LMDB refuses the cross-thread release and the store eventually hits
- * MDB_READERS_FULL (Storage error -30790) under parallel report threads.
+ * Every query is closed via use{} for the same reason - see above.
  */
 class MergeRequestLocalSource private constructor(
     private val store: io.objectbox.BoxStore,
@@ -453,13 +450,13 @@ class MergeRequestLocalSource private constructor(
      * Incoming MR with the cached `changes`/`changesCount` carried over from the row
      * being replaced, so an update does not discard the diff cache (getWithChanges would
      * otherwise re-fetch every MR from the API). A missing or undecodable previous row
-     * yields the incoming MR as is - the row is being repaired.
+     * yields the incoming MR as is - the row is being repaired. A read-transaction
+     * failure takes the same path, but the row then silently loses its cached changes
+     * (see td-052).
      */
     private fun withPreservedChanges(mr: MergeRequest, objectBoxId: Long): MergeRequest {
         val previous = try {
-            // In a read tx like every other Box access: a bare Box.get is not closed
-            // from the calling thread (mechanism in the class KDoc) and surfaces as
-            // "destroying inactive transaction in non-owner thread".
+            // Bare Box.get leaks a reader like an unclosed query - see the class KDoc.
             store.callInReadTx { mrCacheStore.get(objectBoxId) }?.mrJson
         } catch (e: Exception) {
             L.warn("MR cache: previous row read failed mr=${mr.id} project=${mr.projectId}: ${e.message}")

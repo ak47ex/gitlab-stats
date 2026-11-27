@@ -25,7 +25,7 @@ ObjectBox хранит кэш MR в LMDB-базе `gitlab-db/` в рабочем
 
 - `.gitignore` (в ревизии нет записи про `gitlab-db`)
 - `src/main/kotlin/com/suenara/gitlabstats/storage/Box.kt:31` - `.name("gitlab-db")`
-- `src/main/kotlin/com/suenara/gitlabstats/storage/MergeRequestCache.kt:23` - `var mrJson: String`
+- `src/main/kotlin/com/suenara/gitlabstats/storage/MergeRequestCache.kt:21` - `var mrJson: String`
 
 ## Предлагаемое решение
 
