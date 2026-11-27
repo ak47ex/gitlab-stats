@@ -51,6 +51,9 @@
 - [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` Исчерпанный 429/5xx глотается runCatching у per-MR потребителей - отчёт генерируется с неполными per-MR данными
 - [td-058](td-058-unused-public-execute.md) 🟢 `cleanup` Публичный GitlabApi.execute(Request) и расширение executeFor(request) не имеют вызывающих
 - [td-060](td-060-query-params-not-url-encoded.md) 🟡 `reliability` Параметры запроса в URL не кодируются - поиск с пробелом/спецсимволом падает, причина неотличима от ошибки URL/токена/параметров запроса
+- [td-062](td-062-url-scheme-silently-upgraded.md) 🟡 `reliability` --url принимает http:// и молча подменяет схему на https; сообщения и доки не говорят, какие схемы срезаются
+- [td-064](td-064-ratelimiter-kdoc-vs-dropped-td047.md) 🟡 `reliability` KDoc RateLimiter описывает риск ~5.4ч против 5-часового лимита CI, хотя td-047 удалён как снятый кэш-работой
+- [td-065](td-065-barehost-no-tests.md) 🟡 `testing` bareHost (схема/userinfo/path) не покрыт тестами и уже пережил три раунда правок
 
 ## llm/
 
@@ -66,3 +69,4 @@
 
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
 - [td-061](td-061-readme-missing-generate-script.md) 🟡 `cleanup` README велит запускать generate-monthly-report.sh, которого нет в репозитории
+- [td-063](td-063-td061-record-form-inconsistent.md) 🟢 `cleanup` Запись td-061 выбивается из конвенций очереди - ссылка диапазоном строк и module docs при разделе инфры
