@@ -114,13 +114,14 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 }
 
 /**
- * Watchdog for the silent CI hangs (td-066): when requests are in flight and none of them
- * has started or completed for ten minutes, dump every thread's stack to the log - the top
- * frames only, up to fifteen per thread, closed by a `... N more frames` line when the stack
- * is deeper, so the depth in the log is truncated. The dump shows what the run was doing
- * while an HTTP exchange was stuck. A hang outside the HTTP path - ObjectBox, parsing,
- * report generation, a starved Dispatchers.IO or a wait for the RateLimiter permit - leaves
- * no exchanges in flight, so it produces no dump.
+ * Watchdog for the silent CI hangs (td-066): dumps every thread's stack to the log when the
+ * logger has printed nothing for ten minutes, or when an HTTP exchange is in flight and none
+ * has started or completed for ten minutes. The hang is caught regardless of the layer it sits
+ * in - HTTP, ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the
+ * RateLimiter permit. The HTTP counter is consulted only while exchanges are in flight: with
+ * none in flight, "no request for ten minutes" is the normal state of the report phase, not a
+ * hang. Each dump prints the top frames only, up to fifteen per thread, closed by a
+ * `... N more frames` line when the stack is deeper, so the depth in the log is truncated.
  */
 private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
@@ -134,11 +135,15 @@ private fun startHangWatchdog(api: GitlabApi) {
             try {
                 Thread.sleep(60_000L)
                 val inFlight = api.inFlightCount()
-                // Silence, not just idle HTTP: the hang may sit in ObjectBox or report
-                // code, where no request is in flight and the HTTP counter says nothing.
-                val idle = maxOf(api.sinceLastActivityMillis(), L.sinceLastLogMillis())
+                val silence = L.sinceLastLogMillis()
+                // The HTTP counter only means "stuck" while an exchange is in flight: with
+                // none in flight it grows monotonically, so a quiet report phase would read
+                // as a hang.
+                val httpIdle = api.sinceLastActivityMillis()
+                val httpStall = if (inFlight > 0) httpIdle else 0L
+                val silentFor = maxOf(silence, httpStall)
                 val now = System.currentTimeMillis()
-                if (idle > stallMs && now - lastDump > repeatMs) {
+                if (silentFor > stallMs && now - lastDump > repeatMs) {
                     if (dumpsMade >= maxDumps) {
                         // Each dump is hundreds of lines; repeating it for the whole stuck
                         // window (up to the stuck-killer, ~100 min) gets the CI log trimmed
@@ -148,7 +153,10 @@ private fun startHangWatchdog(api: GitlabApi) {
                     }
                     dumpsMade++
                     lastDump = now
-                    L.warn("WATCHDOG: no HTTP activity for ${idle / 1000}s, in-flight=$inFlight - thread dump follows")
+                    L.warn(
+                        "WATCHDOG: silent for ${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
+                            "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
+                    )
                     Thread.getAllStackTraces().forEach { (thread, stack) ->
                         val dump = buildString {
                             append("WATCHDOG thread '${thread.name}' state=${thread.state}")

@@ -40,8 +40,10 @@ class GitlabApi(
     private val requestsMade = AtomicLong()
 
     // Диагностика молчаливых зависаний в CI (td-066): сколько обменов сейчас в полёте
-    // и когда начался или завершился последний. Watchdog в Main читает их, чтобы отличить
-    // «долго считаем» от «застряли на сети», и снять стеки потоков в момент залипания.
+    // и когда начался или завершился последний. Watchdog в Main решает о дампе стеков
+    // по максимуму из тишины логгера (L.sinceLastLogMillis()) и простоя HTTP, причём
+    // простой HTTP учитывается только пока есть обмены в полёте: без этого «запросов
+    // нет вообще» выглядело бы зависанием. Слой, в котором залипло, значения не имеет.
     private val inFlight = java.util.concurrent.atomic.AtomicInteger()
     private val lastActivityAt = AtomicLong(System.currentTimeMillis())
 
