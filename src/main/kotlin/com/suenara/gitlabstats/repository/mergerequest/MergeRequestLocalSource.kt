@@ -449,7 +449,11 @@ class MergeRequestLocalSource private constructor(
      */
     private fun withPreservedChanges(mr: MergeRequest, objectBoxId: Long): MergeRequest {
         val previous = try {
-            mrCacheStore.get(objectBoxId)?.mrJson
+            // Inside a read tx like every other Box access: a bare Box.get attaches a
+            // thread-local reader to the calling coroutine thread, and dispatcher
+            // threads churn - the slot leaks until the finalizer closes it from a
+            // foreign thread (the non-creator transaction errors in the logs).
+            store.callInReadTx { mrCacheStore.get(objectBoxId) }?.mrJson
         } catch (e: Exception) {
             L.warn("MR cache: previous row read failed mr=${mr.id} project=${mr.projectId}: ${e.message}")
             null
