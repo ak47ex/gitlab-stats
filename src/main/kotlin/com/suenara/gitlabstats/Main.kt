@@ -75,6 +75,7 @@ suspend fun main(args: Array<String>) {
             failedActions += runBatch(actionController, buildSiteActions)
         }
     } finally {
+        L.info("HTTP requests made: ${api.requestCount()}")
         // Release native ObjectBox resources deterministically instead of leaving them
         // to the JVM finalizer, which closes them from a foreign thread.
         Box.closeIfOpened()

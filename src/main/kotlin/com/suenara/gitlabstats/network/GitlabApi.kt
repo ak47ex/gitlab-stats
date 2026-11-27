@@ -19,6 +19,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
@@ -33,6 +34,10 @@ class GitlabApi(
         .build()
 
     private val rateLimiter = RateLimiter()
+
+    // Счётчик физических HTTP-попыток: ретраи считаются отдельно, потому что нагрузку
+    // на сервер создаёт каждая попытка, а не каждый логический запрос.
+    private val requestsMade = AtomicLong()
 
     private val apiUrl = "https://$gitlabUrl/api/v4"
 
@@ -55,6 +60,11 @@ class GitlabApi(
     fun post(query: String, args: Map<String, Any?>): Request {
         TODO("Custom post query is not supported yet!")
     }
+
+    /**
+     * Число физических HTTP-попыток, сделанных клиентом, включая повторы после ошибок.
+     */
+    fun requestCount(): Long = requestsMade.get()
 
     fun getGroups(page: Int, perPage: Int): Request {
         return request("$apiUrl/groups?all_available=true&top_level_only=false&owned=false&page=$page&per_page=$perPage").let { RequestImpl(this, it) }
@@ -175,7 +185,10 @@ class GitlabApi(
                         // зависшее тело ответа им не ловится. runInterruptible обязателен -
                         // прерывание потока единственный способ прервать client.send().
                         withTimeout(api.requestTimeout.toMillis()) {
-                            runInterruptible(Dispatchers.IO) { api.execute(httpRequest) }
+                            runInterruptible(Dispatchers.IO) {
+                                api.requestsMade.incrementAndGet()
+                                api.execute(httpRequest)
+                            }
                         }
                     }
                     when {
