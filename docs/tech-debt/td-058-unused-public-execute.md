@@ -29,8 +29,8 @@ physical-attempt counter with every other caller») верен для единс
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:147-149` - `execute(request: Request)` с комментарием; вызовов нет
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:319-324` - extension `GitlabApi.executeFor(request)`, использует тот же вход; вызовов нет
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `GitlabApi.execute(request: Request)` с комментарием над ним; вызовов нет (номера строк не указаны: сдвигаются правками)
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - extension `GitlabApi.executeFor(request)`, использует тот же вход; вызовов нет
 
 ## Предлагаемое решение
 

@@ -57,7 +57,7 @@ class GitlabApi(
         // URI.create and header() quote the offending value in the message, and ActionController
         // logs exception messages together with the stack trace. Rethrow without the URL, the
         // token or the original as cause: any of them would leak a PAT or query data into the log.
-        throw IllegalArgumentException("Could not build GitLab API request: invalid URL or token")
+        throw IllegalArgumentException("Could not build GitLab API request: invalid URL, token or request parameters")
     }
 
     fun get(query: String): Request {
@@ -273,10 +273,10 @@ class GitlabApi(
             return millis.coerceIn(0L, MAX_RETRY_AFTER_MILLIS)
         }
 
-        // Log-safe form of the request URI. userinfo is dropped because a PAT can arrive
-        // embedded in --url (oauth2:<token>@host, git-clone style), and the query string is
-        // dropped because it can carry user names (search, author filters). Only scheme,
-        // host, port and path are shown in logs and exception text.
+        // Log-safe form of the request URI. userinfo is still dropped as defense-in-depth, but
+        // --url is normalized by bareHost, so credentials no longer reach the URI along today's
+        // paths. The query string is dropped because it can carry user names (search, author
+        // filters). Only scheme, host, port and path are shown in logs and exception text.
         private fun safeUri(): String {
             val uri = httpRequest.uri()
             val host = uri.host ?: return "<redacted>"
@@ -316,20 +316,24 @@ class GitlabApi(
     }
 
     private companion object {
-        // The URL is combined with an https:// scheme below, so a bare host[:port] is the
-        // expected form, but the README passes a scheme ("https://gitlab.company.com") and
-        // git-clone-style credentials ("oauth2:<PAT>@host") reach here as well. Strip both,
-        // otherwise a PAT inside the URI would reach logs and exception text via safeUri().
-        // A remainder with a path, query, fragment or whitespace is rejected outright: it
-        // would either break URI parsing or smuggle extra data into those same strings. The
+        // The URL is combined with an https:// scheme in apiUrl above, so a bare host[:port]
+        // is the expected form, but the README passes a scheme ("https://gitlab.company.com")
+        // and git-clone-style credentials ("oauth2:<PAT>@host") reach here as well. Strip the
+        // scheme, trailing slashes and any userinfo, otherwise a PAT inside the URI would reach
+        // logs and exception text via safeUri(). A remainder with a path, query, fragment or
+        // whitespace is rejected outright: it would either break URI parsing or smuggle extra
+        // data into those same strings. The check runs before userinfo is stripped, otherwise
+        // "<host>/path@other" or "<host>?q=a@other" would cut the forbidden character together
+        // with the credentials and let the request reach an attacker-controlled host. The
         // rejection message never echoes the value - it may carry a PAT.
         private fun bareHost(raw: String): String {
-            val withoutScheme = raw.removePrefix("https://").removePrefix("http://")
+            val withoutScheme = raw.removePrefix("https://").removePrefix("http://").trimEnd('/')
+            require(withoutScheme.isNotEmpty() && withoutScheme.none { it == '/' || it == '?' || it == '#' || it.isWhitespace() }) {
+                "--url must be a bare host[:port]: scheme and credentials are stripped, but a path, query, fragment or whitespace is not allowed"
+            }
             // Everything up to the last '@' is userinfo (credentials), never part of the host.
             val host = withoutScheme.substringAfterLast('@')
-            require(host.isNotEmpty() && host.none { it == '/' || it == '?' || it == '#' || it.isWhitespace() }) {
-                "--url must be a bare host[:port] without scheme, credentials or path"
-            }
+            require(host.isNotEmpty()) { "--url must be a bare host[:port]" }
             return host
         }
     }
