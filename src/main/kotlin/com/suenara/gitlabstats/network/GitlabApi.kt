@@ -327,8 +327,9 @@ class GitlabApi(
         // with the credentials and let the request reach an attacker-controlled host. The
         // rejection message never echoes the value - it may carry a PAT.
         private fun bareHost(raw: String): String {
-            val withoutScheme = raw.removePrefix("https://").removePrefix("http://").trimEnd('/')
-            require(withoutScheme.isNotEmpty() && withoutScheme.none { it == '/' || it == '?' || it == '#' || it.isWhitespace() }) {
+            val withoutScheme = raw.replace(Regex("^https?://", RegexOption.IGNORE_CASE), "").trimEnd('/')
+            require(withoutScheme.isNotEmpty()) { "--url must not be empty: expected host[:port]" }
+            require(withoutScheme.none { it == '/' || it == '?' || it == '#' || it.isWhitespace() }) {
                 "--url must be a bare host[:port]: scheme and credentials are stripped, but a path, query, fragment or whitespace is not allowed"
             }
             // Everything up to the last '@' is userinfo (credentials), never part of the host.

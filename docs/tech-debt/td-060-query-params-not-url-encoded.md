@@ -1,6 +1,6 @@
 ---
 id: td-060
-title: Параметры запроса в URL не кодируются - поиск с пробелом/спецсимволом падает и маскируется под ошибку токена
+title: Параметры запроса в URL не кодируются - поиск с пробелом/спецсимволом падает, причина неотличима от ошибки URL/токена/параметров запроса
 module: network
 tags: [reliability]
 priority: "🟡"
@@ -29,9 +29,9 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:81` - `findGroups`, `search=$query`
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:101` - `findUsers`, `search=$query`
-- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:117` - `findProjects`, `search=$query`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `GitlabApi.findGroups`, `search=$query` (номера строк не указаны: сдвигаются правками)
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `GitlabApi.findUsers`, `search=$query`
+- `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `GitlabApi.findProjects`, `search=$query`
 - `src/main/kotlin/com/suenara/gitlabstats/repository/mergerequest/MergeRequestRemoteSource.kt` - `Query.asString`: `search=$it`, `author_username=$it` и соседние без кодирования
 - `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt` - `getProjectCommits`/прочие `get*` кладут `ref_name`/`since`/`until` в URL как есть
 

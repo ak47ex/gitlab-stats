@@ -50,7 +50,7 @@
 - [td-040](td-040-api-response-body-unbounded.md) 🟡 `reliability` Тело HTTP-ответа читается ofString() в память без потолка - аномальный ответ роняет прогон OOM
 - [td-044](td-044-429-exhausted-swallowed-incomplete-report.md) 🟡 `reliability` Исчерпанный 429/5xx глотается runCatching у per-MR потребителей - отчёт генерируется с неполными per-MR данными
 - [td-058](td-058-unused-public-execute.md) 🟢 `cleanup` Публичный GitlabApi.execute(Request) и расширение executeFor(request) не имеют вызывающих
-- [td-060](td-060-query-params-not-url-encoded.md) 🟡 `reliability` Параметры запроса в URL не кодируются - поиск с пробелом/спецсимволом падает и маскируется под ошибку токена
+- [td-060](td-060-query-params-not-url-encoded.md) 🟡 `reliability` Параметры запроса в URL не кодируются - поиск с пробелом/спецсимволом падает, причина неотличима от ошибки URL/токена/параметров запроса
 
 ## llm/
 
@@ -65,3 +65,4 @@
 ## Корневой уровень / инфра
 
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
+- [td-061](td-061-readme-missing-generate-script.md) 🟡 `cleanup` README велит запускать generate-monthly-report.sh, которого нет в репозитории
