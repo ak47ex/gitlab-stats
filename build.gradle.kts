@@ -1,12 +1,12 @@
 buildscript {
-    val objectboxVersion by extra("5.3.0")
+    val objectboxVersion by extra("5.4.2")
 }
 
 plugins {
     kotlin("jvm") version "2.3.20"
     kotlin("plugin.serialization") version "2.3.20"
     application
-    id("io.objectbox") version "5.3.0"
+    id("io.objectbox") version "5.4.2"
 }
 
 group = "com.suenara"
