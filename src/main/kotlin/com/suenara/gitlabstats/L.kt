@@ -37,13 +37,15 @@ object L {
     }
 
     fun info(vararg args: Any?) {
-        touch()
         val result = with(sb) {
             clear()
             enrichData(sb)
             args.joinTo(this)
         }.toString()
         println(result)
+        // Touch after the write: if the write itself blocks (a stalled CI log pipe),
+        // the watchdog must see the silence, not an update that never reached the log.
+        touch()
     }
 
     fun debug(vararg args: Any?) {
@@ -58,15 +60,15 @@ object L {
     }
 
     fun warn(vararg args: Any?) {
-        touch()
         println(args.contentToString().yellow)
         args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().yellow) }
+        touch()
     }
 
     fun error(vararg args: Any?) {
-        touch()
         println(args.contentToString().red)
         args.filterIsInstance<Throwable>().forEach { println(it.stackTraceToString().red) }
+        touch()
     }
 
     private fun enrichData(buffer: StringBuilder) {

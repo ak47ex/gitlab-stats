@@ -157,6 +157,10 @@ private fun startHangWatchdog(api: GitlabApi) {
                         "WATCHDOG: silent for ${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
                             "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
                     )
+                    // Write to a file as well: the hang may be a blocked log write itself,
+                    // and then nothing printed here would ever reach the CI trace. The file
+                    // is published as a job artifact.
+                    val dumpFile = java.io.File("watchdog-dump.txt")
                     Thread.getAllStackTraces().forEach { (thread, stack) ->
                         val dump = buildString {
                             append("WATCHDOG thread '${thread.name}' state=${thread.state}")
@@ -165,6 +169,7 @@ private fun startHangWatchdog(api: GitlabApi) {
                                 append("\n    ... ${stack.size - maxFrames} more frames")
                             }
                         }
+                        runCatching { dumpFile.appendText(dump + "\n") }
                         L.warn(dump)
                     }
                 }
