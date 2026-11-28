@@ -374,6 +374,6 @@ reports/
 - Kotlin 2.3.20 + JVM 17
 - kotlinx-serialization-json 1.10.0 - JSON сериализация
 - kotlinx-coroutines-core 1.10.2 - асинхронность
-- ObjectBox 5.3.0 - локальное хранилище
+- ObjectBox 5.4.2 - локальное хранилище
 - Gradle 8.12
 - Java HttpClient - HTTP запросы

@@ -18,7 +18,7 @@ data class MergeRequestCache(
     @Index val projectId: Long,
     @Index val iid: Long,                    // MR iid within project
     val authorId: Long,
-    @Index var mrState: String,              // "merged", "closed", "opened"
+    var mrState: String,                     // "merged", "closed", "opened"
     var mrJson: String,                      // Serialized MergeRequest as JSON
     var cachedAt: Long                       // Timestamp when cached
 ) {

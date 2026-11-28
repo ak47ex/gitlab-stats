@@ -381,5 +381,5 @@ position,position change,reviewed,reviewed change,username,name
 - Kotlin 2.3.20 + JVM 17
 - kotlinx-serialization-json 1.10.0
 - kotlinx-coroutines-core 1.10.2
-- ObjectBox 5.3.0
+- ObjectBox 5.4.2
 - Java HttpClient

@@ -54,7 +54,7 @@
 - [td-062](td-062-url-scheme-silently-upgraded.md) 🟡 `reliability` --url принимает http:// и молча подменяет схему на https; сообщения и доки не говорят, какие схемы срезаются
 - [td-064](td-064-ratelimiter-kdoc-vs-dropped-td047.md) 🟡 `reliability` KDoc RateLimiter описывает риск ~5.4ч против 5-часового лимита CI, хотя td-047 удалён как снятый кэш-работой
 - [td-065](td-065-barehost-no-tests.md) 🟡 `testing` bareHost (схема/userinfo/path) не покрыт тестами и уже пережил три раунда правок
-- [td-066](td-066-ci-hang-cause-unestablished.md) 🟠 `reliability` Причина молчаливых зависаний CI не установлена: премис ad6748f (send() не прерывается) ложен; дамп снимается watchdog-ом автоматически, нужен разбор реального зависания
+- [td-066](td-066-ci-hang-cause-unestablished.md) 🟠 `reliability` Причина зависаний CI установлена: 28 потоков в nativeFindUnique на полном скане MR-кэша без индексов, закрыто индексами 71899f6; премис ad6748f ложен, кандидаты RateLimiter и td-034 не проверены
 
 ## llm/
 
@@ -62,7 +62,7 @@
 
 ## storage/
 
-- [td-004](td-004-mr-cache-no-indexes.md) 🟡 `performance` Нет индексов на полях запросов MR-кэша, чтение растёт линейно с базой
+- [td-070](td-070-iid-index-dataset-dependent.md) 🟡 `performance` Индекс iid односвойственный - выигрыш зависит от числа проектов, составной поиск projectId+iid не поддержан
 - [td-005](td-005-mr-storage-duplication.md) 🟡 `duplication` MergeRequestData и MergeRequestCache хранят один MR дважды
 - [td-036](td-036-dead-xp-quest-entities.md) 🟡 `cleanup` DeveloperXPData/UserQuestData без точек доступа после c6307cb; удержаны «на будущее» (обоснование в KDoc CalculateQuests)
 
@@ -72,3 +72,5 @@
 - [td-061](td-061-readme-missing-generate-script.md) 🟡 `cleanup` README велит запускать generate-monthly-report.sh, которого нет в репозитории
 - [td-063](td-063-td061-record-form-inconsistent.md) 🟢 `cleanup` Запись td-061 выбивается из конвенций очереди - ссылка диапазоном строк и module docs при разделе инфры
 - [td-067](td-067-hang-watchdog-dump-budget-no-reset.md) 🟡 `reliability` Бюджет дампов hang-watchdog (maxDumps=3) не сбрасывается, после исчерпания поток завершается навсегда - позднее зависание остаётся без дампа
+- [td-068](td-068-fatjar-size-regression-5-4-2.md) 🟡 `performance` Fat jar вырос вдвое после ObjectBox 5.4.2 из-за непрочищенного Linux-бинарника с debug_info
+- [td-069](td-069-no-gradle-dependency-verification.md) 🟡 `security` Нет Gradle dependency verification - нативные артефакты ObjectBox принимаются без проверки контрольных сумм
