@@ -50,13 +50,13 @@ object L {
 
     fun debug(vararg args: Any?) {
         if (!DEBUG) return
-        touch()
         val result = with(sb) {
             clear()
             enrichData(sb)
             args.joinTo(this)
         }.toString()
         println(result)
+        touch()
     }
 
     fun warn(vararg args: Any?) {

@@ -7,6 +7,7 @@ import com.suenara.gitlabstats.storage.ReportRegistry
 import kotlinx.coroutines.async
 import kotlinx.serialization.json.*
 import java.io.File
+import java.time.LocalDateTime
 
 suspend fun main(args: Array<String>) {
     L.info("\nApplication launched!")
@@ -114,20 +115,30 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 }
 
 /**
- * Watchdog for the silent CI hangs (td-066): dumps every thread's stack to the log when the
- * logger has printed nothing for ten minutes, or when an HTTP exchange is in flight and none
- * has started or completed for ten minutes. The hang is caught regardless of the layer it sits
- * in - HTTP, ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the
- * RateLimiter permit. The HTTP counter is consulted only while exchanges are in flight: with
- * none in flight, "no request for ten minutes" is the normal state of the report phase, not a
- * hang. Each dump prints the top frames only, up to fifteen per thread, closed by a
- * `... N more frames` line when the stack is deeper, so the depth in the log is truncated.
+ * Watchdog for the silent CI hangs (td-066): dumps every thread's stack when the logger has
+ * printed nothing for ten minutes, or when an HTTP exchange is in flight and none has started
+ * or completed for ten minutes. The hang is caught regardless of the layer it sits in - HTTP,
+ * ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the RateLimiter
+ * permit. The HTTP counter is consulted only while exchanges are in flight: with none in
+ * flight, "no request for ten minutes" is the normal state of the report phase, not a hang.
+ *
+ * Each dump goes to two sinks: the log and `watchdog-dump.txt` in the working directory. The
+ * file is written as a whole before the log, so the dump survives the case the log itself is
+ * what hangs. The file reflects the current process only: it is truncated when the watchdog
+ * starts and appended to afterwards, one block per dump. Each dump prints the top frames only,
+ * up to fifteen per thread, closed by a `... N more frames` line when the stack is deeper, so
+ * the depth is truncated in both the log and the file.
  */
 private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
     val maxDumps = 3
     val maxFrames = 15
+    // Written before the log for the reason above; the CI job can publish it as a job artifact.
+    val dumpFile = File("watchdog-dump.txt")
+    // A dump left by an earlier run in the same working directory would otherwise be published
+    // as this run's artifact, and a run without a hang would ship someone else's stacks.
+    runCatching { dumpFile.delete() }
     Thread({
         var lastDump = 0L
         var dumpsMade = 0
@@ -153,25 +164,34 @@ private fun startHangWatchdog(api: GitlabApi) {
                     }
                     dumpsMade++
                     lastDump = now
-                    L.warn(
-                        "WATCHDOG: silent for ${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
+                    val header =
+                        "WATCHDOG: dump #$dumpsMade at ${LocalDateTime.now()} - silent for " +
+                            "${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
                             "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
-                    )
-                    // Write to a file as well: the hang may be a blocked log write itself,
-                    // and then nothing printed here would ever reach the CI trace. The file
-                    // is published as a job artifact.
-                    val dumpFile = java.io.File("watchdog-dump.txt")
-                    Thread.getAllStackTraces().forEach { (thread, stack) ->
-                        val dump = buildString {
+                    val threadDumps = Thread.getAllStackTraces().map { (thread, stack) ->
+                        buildString {
                             append("WATCHDOG thread '${thread.name}' state=${thread.state}")
                             stack.take(maxFrames).forEach { append("\n    at $it") }
                             if (stack.size > maxFrames) {
                                 append("\n    ... ${stack.size - maxFrames} more frames")
                             }
                         }
-                        runCatching { dumpFile.appendText(dump + "\n") }
-                        L.warn(dump)
                     }
+                    val dump = buildString {
+                        append(header)
+                        threadDumps.forEach { append("\n\n").append(it) }
+                        append("\n")
+                    }
+                    // Written in one call, before anything goes to the log: a blocked log write
+                    // (a full CI pipe holds the System.out monitor) would otherwise stop the
+                    // watchdog before the file is written and leave a partial dump on disk.
+                    runCatching {
+                        if (dumpsMade == 1) dumpFile.writeText(dump) else dumpFile.appendText("\n$dump")
+                    }.onFailure {
+                        System.err.println("WATCHDOG: cannot write watchdog-dump.txt: $it")
+                    }
+                    L.warn(header)
+                    threadDumps.forEach { L.warn(it) }
                 }
             } catch (e: InterruptedException) {
                 return@Thread
