@@ -74,3 +74,4 @@
 - [td-067](td-067-hang-watchdog-dump-budget-no-reset.md) 🟡 `reliability` Бюджет дампов hang-watchdog (maxDumps=3) не сбрасывается, после исчерпания поток завершается навсегда - позднее зависание остаётся без дампа
 - [td-068](td-068-fatjar-size-regression-5-4-2.md) 🟡 `performance` Fat jar вырос вдвое после ObjectBox 5.4.2 из-за непрочищенного Linux-бинарника с debug_info
 - [td-069](td-069-no-gradle-dependency-verification.md) 🟡 `security` Нет Gradle dependency verification - нативные артефакты ObjectBox принимаются без проверки контрольных сумм
+- [td-071](td-071-objectbox-native-lib-cwd-load.md) 🟠 `security` ObjectBox грузит нативную библиотеку из пути относительно CWD, доверяя только length+mtime - подброшенный файл исполнится; untracking dylib этого вектора не закрывает

@@ -46,7 +46,7 @@ objectbox-models/default.json.bak
 ### ObjectBox LMDB cache (runtime data; holds cached MR contents) ###
 gitlab-db/
 
-### Native libraries extracted at runtime by ObjectBox (version-specific, not source) ###
-*.dylib
-*.so
-*.dll
+### ObjectBox JNI libraries extracted at runtime into the working directory (version-specific, not source) ###
+/libobjectbox-jni-*.dylib
+/libobjectbox-jni-*.so
+/objectbox-jni-*.dll
