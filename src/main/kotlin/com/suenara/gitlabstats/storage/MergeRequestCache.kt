@@ -2,6 +2,7 @@ package com.suenara.gitlabstats.storage
 
 import io.objectbox.annotation.Entity
 import io.objectbox.annotation.Id
+import io.objectbox.annotation.Index
 import io.objectbox.annotation.Unique
 
 /**
@@ -14,10 +15,10 @@ data class MergeRequestCache(
     @Id var id: Long = 0,                    // ObjectBox auto-generated
     @Unique val compositeKey: String,        // Composite key: "${projectId}_$mrId"
     val mrId: Long,                          // GitLab MR id
-    val projectId: Long,
-    val iid: Long,                           // MR iid within project
+    @Index val projectId: Long,
+    @Index val iid: Long,                    // MR iid within project
     val authorId: Long,
-    var mrState: String,                     // "merged", "closed", "opened"
+    @Index var mrState: String,              // "merged", "closed", "opened"
     var mrJson: String,                      // Serialized MergeRequest as JSON
     var cachedAt: Long                       // Timestamp when cached
 ) {
