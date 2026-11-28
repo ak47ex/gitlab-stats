@@ -138,7 +138,16 @@ private fun startHangWatchdog(api: GitlabApi) {
     val dumpFile = File("watchdog-dump.txt")
     // A dump left by an earlier run in the same working directory would otherwise be published
     // as this run's artifact, and a run without a hang would ship someone else's stacks.
-    runCatching { dumpFile.delete() }
+    val removed = runCatching { dumpFile.delete() }.getOrElse {
+        System.err.println("WATCHDOG: cannot delete watchdog-dump.txt: $it")
+        false
+    }
+    if (!removed && dumpFile.exists()) {
+        System.err.println(
+            "WATCHDOG: stale watchdog-dump.txt could not be removed; " +
+                "it may be published as this run's artifact"
+        )
+    }
     Thread({
         var lastDump = 0L
         var dumpsMade = 0

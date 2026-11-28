@@ -75,3 +75,4 @@
 - [td-068](td-068-fatjar-size-regression-5-4-2.md) 🟡 `performance` Fat jar вырос вдвое после ObjectBox 5.4.2 из-за непрочищенного Linux-бинарника с debug_info
 - [td-069](td-069-no-gradle-dependency-verification.md) 🟡 `security` Нет Gradle dependency verification - нативные артефакты ObjectBox принимаются без проверки контрольных сумм
 - [td-071](td-071-objectbox-native-lib-cwd-load.md) 🟠 `security` ObjectBox грузит нативную библиотеку из пути относительно CWD, доверяя только length+mtime - подброшенный файл исполнится; untracking dylib этого вектора не закрывает
+- [td-072](td-072-watchdog-blocked-log-single-dump.md) 🟡 `reliability` При заблокированном логе hang-watchdog снимает только первый дамп и встаёт в L.warn - дампы 2/3 и наблюдение теряются
