@@ -124,10 +124,16 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
  *
  * Each dump goes to two sinks: the log and `watchdog-dump.txt` in the working directory. The
  * file is written as a whole before the log, so the dump survives the case the log itself is
- * what hangs. The file reflects the current process only: it is truncated when the watchdog
- * starts and appended to afterwards, one block per dump. Each dump prints the top frames only,
- * up to fifteen per thread, closed by a `... N more frames` line when the stack is deeper, so
- * the depth is truncated in both the log and the file.
+ * what hangs. The file is meant to reflect the current process only: a file left by an earlier
+ * run is deleted when the delete succeeds, a failure is reported on stderr, and the stale file
+ * may otherwise be published as this run's artifact. After that the file is appended to, one
+ * block per dump. Each dump prints the top frames only, up to fifteen per thread, closed by a
+ * `... N more frames` line when the stack is deeper, so the depth is truncated in both the log
+ * and the file.
+ *
+ * Past the first dump the file is best-effort: if a log write blocks - a full CI pipe holds the
+ * `System.out` monitor - the watchdog stalls in `L.warn` right after writing the file, so dumps
+ * 2 and 3 never happen and the watchdog stops watching the process altogether.
  */
 private fun startHangWatchdog(api: GitlabApi) {
     val stallMs = 10 * 60 * 1000L
