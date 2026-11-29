@@ -14,6 +14,16 @@ class ActionController(
     private val reportRegistry: ReportRegistry? = null
 ) {
     private val actions = hashMapOf<String, Action>()
+
+    // Progress by completed actions, not by log lines (td-066): a stalled CI log pipe
+    // hides a working run, and a quiet one hides a stuck run - only completions are
+    // an honest progress signal. Read by the hang watchdog.
+    private val completedActions = java.util.concurrent.atomic.AtomicLong()
+    private val lastCompletionAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+
+    fun completedCount(): Long = completedActions.get()
+
+    fun sinceLastCompletionMillis(): Long = System.currentTimeMillis() - lastCompletionAt.get()
     fun register(action: Action) {
         check(!actions.containsKey(action.name)) { "Action \"${action.name}\" already registered!" }
         actions[action.name] = action
@@ -62,6 +72,9 @@ class ActionController(
                     val label = actionLabel(element)
                     failures += label
                     L.error("Action \"$label\" failed: ${e.message}", e)
+                } finally {
+                    completedActions.incrementAndGet()
+                    lastCompletionAt.set(System.currentTimeMillis())
                 }
             }
             .collect()

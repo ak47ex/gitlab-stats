@@ -18,7 +18,7 @@ suspend fun main(args: Array<String>) {
         requireNotNull(arguments[ArgumentsParser.Argument.TOKEN]) { "\"--token\" or \"-t\" is required!" }
 
     val api = GitlabApi(url, privateToken)
-    startHangWatchdog(api)
+
     val repoFactory = RepositoryFactory(api)
     val useCaseFactory = UseCaseFactory(repoFactory)
 
@@ -46,6 +46,8 @@ suspend fun main(args: Array<String>) {
         // Site builder
         register(BuildSiteAction(useCaseFactory))
     }
+
+    startHangWatchdog(api, actionController)
 
     val json = File(arguments[ArgumentsParser.Argument.ACTIONS]!!).inputStream().let {
         JsonFactory().decodeFromStream<JsonElement>(it)
@@ -135,7 +137,7 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
  * `System.out` monitor - the watchdog stalls in `L.warn` right after writing the file, so dumps
  * 2 and 3 never happen and the watchdog stops watching the process altogether.
  */
-private fun startHangWatchdog(api: GitlabApi) {
+private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
     val maxDumps = 3
@@ -162,12 +164,15 @@ private fun startHangWatchdog(api: GitlabApi) {
                 Thread.sleep(60_000L)
                 val inFlight = api.inFlightCount()
                 val silence = L.sinceLastLogMillis()
+                // Completions, not log lines: a stalled log pipe looks like silence to CI
+                // while the run keeps working, and a chatty stall looks like progress.
+                val noProgress = controller.sinceLastCompletionMillis()
                 // The HTTP counter only means "stuck" while an exchange is in flight: with
                 // none in flight it grows monotonically, so a quiet report phase would read
                 // as a hang.
                 val httpIdle = api.sinceLastActivityMillis()
                 val httpStall = if (inFlight > 0) httpIdle else 0L
-                val silentFor = maxOf(silence, httpStall)
+                val silentFor = maxOf(noProgress, httpStall)
                 val now = System.currentTimeMillis()
                 if (silentFor > stallMs && now - lastDump > repeatMs) {
                     if (dumpsMade >= maxDumps) {
@@ -182,6 +187,7 @@ private fun startHangWatchdog(api: GitlabApi) {
                     val header =
                         "WATCHDOG: dump #$dumpsMade at ${LocalDateTime.now()} - silent for " +
                             "${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
+                                "actions-done=${controller.completedCount()}, " +
                             "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
                     val threadDumps = Thread.getAllStackTraces().map { (thread, stack) ->
                         buildString {
@@ -205,8 +211,11 @@ private fun startHangWatchdog(api: GitlabApi) {
                     }.onFailure {
                         System.err.println("WATCHDOG: cannot write watchdog-dump.txt: $it")
                     }
-                    L.warn(header)
-                    threadDumps.forEach { L.warn(it) }
+                    // Halt instead of returning: a job killed by the stuck-detector uploads
+                    // no artifacts, so this dump would never reach anyone. Failing the job
+                    // here lets the artifact collector pick watchdog-dump.txt up.
+                    System.err.println("WATCHDOG: dump written, halting to publish it")
+                    Runtime.getRuntime().halt(42)
                 }
             } catch (e: InterruptedException) {
                 return@Thread
