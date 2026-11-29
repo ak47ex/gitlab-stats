@@ -164,10 +164,14 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
     Thread({
         var lastDump = 0L
         var dumpsMade = 0
-        // A dump of this run confirmed on disk. Halt is gated on it: after a failed write the
-        // file holds either nothing or a stale dump from an earlier run, and failing the job
-        // then would publish the wrong stacks.
+        // True once a dump of this run is confirmed on disk; halt is gated on it so the job is
+        // never failed onto a missing file or onto a stale dump left by an earlier run. A failed
+        // write does not clear it - the bytes already on disk survive - only resumed progress does.
         var dumpOnDisk = false
+        // The stderr fallback (the whole dump printed because nothing reached the disk) fires at
+        // most once per stall; repeated failures then report only the one-line message from the
+        // write handler below.
+        var fallbackPrinted = false
         while (true) {
             try {
                 Thread.sleep(60_000L)
@@ -190,6 +194,7 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                     dumpsMade = 0
                     lastDump = 0L
                     dumpOnDisk = false
+                    fallbackPrinted = false
                     continue
                 }
                 if (dumpsMade < maxDumps && now - lastDump > repeatMs) {
@@ -223,12 +228,21 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                     if (written) {
                         dumpsMade++
                         dumpOnDisk = true
-                    } else {
-                        // The file is what a CI run publishes; without it the log is the only
-                        // remaining sink, so the whole dump goes to stderr. The write is retried
-                        // on a later tick, and the halt below stays blocked until one lands.
-                        dumpOnDisk = false
-                        System.err.println(dump)
+                    } else if (!dumpOnDisk && !fallbackPrinted) {
+                        // A dump written earlier in this stall stays a valid artifact, so a failed
+                        // write does not clear `dumpOnDisk`. With nothing on disk the log is the
+                        // only remaining sink: the whole dump goes to stderr once per stall, since
+                        // repeating it on every failure would flood the log. It runs on its own
+                        // daemon thread so a print blocked on a clogged pipe cannot freeze this
+                        // loop. The write is retried after `repeatMs` (five minutes), not on the
+                        // next one-minute tick, because `lastDump` moves before the attempt.
+                        fallbackPrinted = true
+                        Thread({
+                            System.err.println(dump)
+                        }, "watchdog-fallback").apply {
+                            isDaemon = true
+                            start()
+                        }
                     }
                 }
                 // Fail the job from here instead of being killed by the stuck-detector: a job
