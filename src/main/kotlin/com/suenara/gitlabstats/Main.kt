@@ -117,32 +117,37 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 }
 
 /**
- * Watchdog for the silent CI hangs (td-066): dumps every thread's stack when the logger has
- * printed nothing for ten minutes, or when an HTTP exchange is in flight and none has started
- * or completed for ten minutes. The hang is caught regardless of the layer it sits in - HTTP,
- * ObjectBox, parsing, report generation, a starved Dispatchers.IO or a wait for the RateLimiter
- * permit. The HTTP counter is consulted only while exchanges are in flight: with none in
- * flight, "no request for ten minutes" is the normal state of the report phase, not a hang.
+ * Watchdog for the silent CI hangs (td-066): dumps every thread's stack once the run has made
+ * no progress for ten minutes. Progress is measured by completed actions, not by log lines: a
+ * stalled CI log pipe hides a working run, and a chatty stall looks like progress. While an
+ * HTTP exchange is in flight the idle time of the HTTP client counts too, since a hang inside a
+ * single exchange leaves the action that owns it unfinished; with no exchange in flight, "no
+ * request for ten minutes" is the normal state of the report phase, not a hang. The hang is
+ * caught regardless of the layer it sits in - HTTP, ObjectBox, parsing, report generation, a
+ * starved Dispatchers.IO or a wait for the RateLimiter permit.
  *
- * Each dump goes to two sinks: the log and `watchdog-dump.txt` in the working directory. The
- * file is written as a whole before the log, so the dump survives the case the log itself is
- * what hangs. The file is meant to reflect the current process only: a file left by an earlier
- * run is deleted when the delete succeeds, a failure is reported on stderr, and the stale file
- * may otherwise be published as this run's artifact. After that the file is appended to, one
- * block per dump. Each dump prints the top frames only, up to fifteen per thread, closed by a
- * `... N more frames` line when the stack is deeper, so the depth is truncated in both the log
- * and the file.
+ * Each dump goes to `watchdog-dump.txt` in the working directory, up to three of them five
+ * minutes apart, and is printed to stderr when the file cannot be written. The file is meant to
+ * reflect the current process only: a file left by an earlier run is deleted when the delete
+ * succeeds, a failure is reported on stderr. Each dump prints the top frames only, up to fifteen
+ * per thread, closed by a `... N more frames` line when the stack is deeper.
  *
- * Past the first dump the file is best-effort: if a log write blocks - a full CI pipe holds the
- * `System.out` monitor - the watchdog stalls in `L.warn` right after writing the file, so dumps
- * 2 and 3 never happen and the watchdog stops watching the process altogether.
+ * The first dump does not fail the process: a single action can legitimately run past the stall
+ * threshold - a cold LLM request, a long ObjectBox pass, a lone `build_site` with no neighbours
+ * to complete - and such a run must not be killed. The process is failed only once the stall has
+ * outlasted the longest expected operation (forty-five minutes), and only after a dump is
+ * confirmed on disk. Failing the job here, before the CI stuck-detector does, lets the artifact
+ * collector publish the dump; a job killed by the stuck-detector uploads nothing.
  */
 private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
     val maxDumps = 3
+    // Halt only after a stall longer than the longest expected single operation, so a healthy
+    // long action is dumped but never killed, while a real stop still fails the job in time.
+    val haltMs = 45 * 60 * 1000L
     val maxFrames = 15
-    // Written before the log for the reason above; the CI job can publish it as a job artifact.
+    // The CI job can publish this file as a job artifact.
     val dumpFile = File("watchdog-dump.txt")
     // A dump left by an earlier run in the same working directory would otherwise be published
     // as this run's artifact, and a run without a hang would ship someone else's stacks.
@@ -159,11 +164,15 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
     Thread({
         var lastDump = 0L
         var dumpsMade = 0
+        // A dump of this run confirmed on disk. Halt is gated on it: after a failed write the
+        // file holds either nothing or a stale dump from an earlier run, and failing the job
+        // then would publish the wrong stacks.
+        var dumpOnDisk = false
         while (true) {
             try {
                 Thread.sleep(60_000L)
                 val inFlight = api.inFlightCount()
-                val silence = L.sinceLastLogMillis()
+                val logSilence = L.sinceLastLogMillis()
                 // Completions, not log lines: a stalled log pipe looks like silence to CI
                 // while the run keeps working, and a chatty stall looks like progress.
                 val noProgress = controller.sinceLastCompletionMillis()
@@ -172,22 +181,24 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                 // as a hang.
                 val httpIdle = api.sinceLastActivityMillis()
                 val httpStall = if (inFlight > 0) httpIdle else 0L
-                val silentFor = maxOf(noProgress, httpStall)
+                // Each measure resets on the matching event, so the maximum is the continuous
+                // stretch without any progress - the run is stuck for that long.
+                val stalledFor = maxOf(noProgress, httpStall)
                 val now = System.currentTimeMillis()
-                if (silentFor > stallMs && now - lastDump > repeatMs) {
-                    if (dumpsMade >= maxDumps) {
-                        // Each dump is hundreds of lines; repeating it for the whole stuck
-                        // window (up to the stuck-killer, ~100 min) gets the CI log trimmed
-                        // and loses the first dump, the one taken when the hang began.
-                        L.warn("WATCHDOG: further dumps suppressed")
-                        return@Thread
-                    }
-                    dumpsMade++
+                if (stalledFor <= stallMs) {
+                    // Progress resumed: a later stall is a new incident with its own dumps.
+                    dumpsMade = 0
+                    lastDump = 0L
+                    dumpOnDisk = false
+                    continue
+                }
+                if (dumpsMade < maxDumps && now - lastDump > repeatMs) {
                     lastDump = now
+                    val number = dumpsMade + 1
                     val header =
-                        "WATCHDOG: dump #$dumpsMade at ${LocalDateTime.now()} - silent for " +
-                            "${silentFor / 1000}s (log-silence=${silence / 1000}s, " +
-                                "actions-done=${controller.completedCount()}, " +
+                        "WATCHDOG: dump #$number at ${LocalDateTime.now()} - no completed action " +
+                            "for ${stalledFor / 1000}s (log-silence=${logSilence / 1000}s, " +
+                            "actions-done=${controller.completedCount()}, " +
                             "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
                     val threadDumps = Thread.getAllStackTraces().map { (thread, stack) ->
                         buildString {
@@ -203,19 +214,37 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                         threadDumps.forEach { append("\n\n").append(it) }
                         append("\n")
                     }
-                    // Written in one call, before anything goes to the log: a blocked log write
-                    // (a full CI pipe holds the System.out monitor) would otherwise stop the
-                    // watchdog before the file is written and leave a partial dump on disk.
-                    runCatching {
-                        if (dumpsMade == 1) dumpFile.writeText(dump) else dumpFile.appendText("\n$dump")
+                    // Written in a single call so a reader never sees a partial dump.
+                    val written = runCatching {
+                        if (number == 1) dumpFile.writeText(dump) else dumpFile.appendText("\n$dump")
                     }.onFailure {
                         System.err.println("WATCHDOG: cannot write watchdog-dump.txt: $it")
+                    }.isSuccess
+                    if (written) {
+                        dumpsMade++
+                        dumpOnDisk = true
+                    } else {
+                        // The file is what a CI run publishes; without it the log is the only
+                        // remaining sink, so the whole dump goes to stderr. The write is retried
+                        // on a later tick, and the halt below stays blocked until one lands.
+                        dumpOnDisk = false
+                        System.err.println(dump)
                     }
-                    // Halt instead of returning: a job killed by the stuck-detector uploads
-                    // no artifacts, so this dump would never reach anyone. Failing the job
-                    // here lets the artifact collector pick watchdog-dump.txt up.
-                    System.err.println("WATCHDOG: dump written, halting to publish it")
-                    Runtime.getRuntime().halt(42)
+                }
+                // Fail the job from here instead of being killed by the stuck-detector: a job
+                // killed that way uploads no artifacts, so the dump would never reach anyone.
+                if (stalledFor > haltMs) {
+                    if (dumpOnDisk) {
+                        System.err.println(
+                            "WATCHDOG: no progress for ${stalledFor / 1000}s, halting to publish the dump"
+                        )
+                        Runtime.getRuntime().halt(42)
+                    } else {
+                        System.err.println(
+                            "WATCHDOG: no progress for ${stalledFor / 1000}s, " +
+                                "but no dump is on disk; not halting"
+                        )
+                    }
                 }
             } catch (e: InterruptedException) {
                 return@Thread

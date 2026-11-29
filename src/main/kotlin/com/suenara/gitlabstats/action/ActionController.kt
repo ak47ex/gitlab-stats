@@ -21,8 +21,17 @@ class ActionController(
     private val completedActions = java.util.concurrent.atomic.AtomicLong()
     private val lastCompletionAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
 
+    /**
+     * Число завершённых действий; упавшее действие тоже считается завершённым. Читает
+     * watchdog зависаний для заголовка дампа.
+     */
     fun completedCount(): Long = completedActions.get()
 
+    /**
+     * Время с последнего завершённого действия (успешного или упавшего). До первого
+     * завершения отсчёт идёт от конструирования контроллера. Действия, отменённые при
+     * остановке прогона, тоже сдвигают метку.
+     */
     fun sinceLastCompletionMillis(): Long = System.currentTimeMillis() - lastCompletionAt.get()
     fun register(action: Action) {
         check(!actions.containsKey(action.name)) { "Action \"${action.name}\" already registered!" }

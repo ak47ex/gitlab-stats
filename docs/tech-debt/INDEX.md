@@ -71,8 +71,7 @@
 - [td-043](td-043-token-in-argv.md) 🟡 `security` Приватный токен GitLab передаётся аргументом командной строки - виден в argv/ps на всё время прогона
 - [td-061](td-061-readme-missing-generate-script.md) 🟡 `cleanup` README велит запускать generate-monthly-report.sh, которого нет в репозитории
 - [td-063](td-063-td061-record-form-inconsistent.md) 🟢 `cleanup` Запись td-061 выбивается из конвенций очереди - ссылка диапазоном строк и module docs при разделе инфры
-- [td-067](td-067-hang-watchdog-dump-budget-no-reset.md) 🟡 `reliability` Бюджет дампов hang-watchdog (maxDumps=3) не сбрасывается, после исчерпания поток завершается навсегда - позднее зависание остаётся без дампа
+- [td-067](td-067-hang-watchdog-dump-budget-no-reset.md) 🟡 `reliability` Бюджет дампов hang-watchdog (maxDumps=3) не сбрасывается - долгие легитимные операции съедают снимки, позднее зависание остаётся без свежего дампа
 - [td-068](td-068-fatjar-size-regression-5-4-2.md) 🟡 `performance` Fat jar вырос вдвое после ObjectBox 5.4.2 из-за непрочищенного Linux-бинарника с debug_info
 - [td-069](td-069-no-gradle-dependency-verification.md) 🟡 `security` Нет Gradle dependency verification - нативные артефакты ObjectBox принимаются без проверки контрольных сумм
 - [td-071](td-071-objectbox-native-lib-cwd-load.md) 🟠 `security` ObjectBox грузит нативную библиотеку из пути относительно CWD, доверяя только length+mtime - подброшенный файл исполнится; untracking dylib этого вектора не закрывает
-- [td-072](td-072-watchdog-blocked-log-single-dump.md) 🟡 `reliability` При заблокированном логе hang-watchdog снимает только первый дамп и встаёт в L.warn - дампы 2/3 и наблюдение теряются

@@ -12,8 +12,9 @@ import java.util.*
 object L {
     private const val DEBUG = false
 
-    // Diagnostic heartbeat (td-066): the watchdog needs the time of the last emitted
-    // line, so a run that stops logging anywhere - not only in HTTP - is noticed.
+    // Diagnostics (td-066): timestamp of the last emitted line, reported in the watchdog
+    // header as log-silence=. Informational only: the watchdog triggers on the time since
+    // the last completed action, not on log silence.
     private val lastLogAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
 
     fun sinceLastLogMillis(): Long = System.currentTimeMillis() - lastLogAt.get()
@@ -44,7 +45,7 @@ object L {
         }.toString()
         println(result)
         // Touch after the write: if the write itself blocks (a stalled CI log pipe),
-        // the watchdog must see the silence, not an update that never reached the log.
+        // log-silence reflects the stall, not an update that never reached the log.
         touch()
     }
 

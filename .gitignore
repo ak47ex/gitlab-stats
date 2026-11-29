@@ -50,3 +50,6 @@ gitlab-db/
 /libobjectbox-jni-*.dylib
 /libobjectbox-jni-*.so
 /objectbox-jni-*.dll
+
+### Watchdog thread dump written at runtime into the working directory (diagnostic artifact, not source) ###
+watchdog-dump.txt
