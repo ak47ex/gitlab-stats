@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.serialization.json.*
 import java.io.File
 import java.time.LocalDateTime
+import java.util.concurrent.ArrayBlockingQueue
 
 suspend fun main(args: Array<String>) {
     L.info("\nApplication launched!")
@@ -127,10 +128,15 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
  * starved Dispatchers.IO or a wait for the RateLimiter permit.
  *
  * Each dump goes to `watchdog-dump.txt` in the working directory, up to three of them five
- * minutes apart, and is printed to stderr when the file cannot be written. The file is meant to
- * reflect the current process only: a file left by an earlier run is deleted when the delete
- * succeeds, a failure is reported on stderr. Each dump prints the top frames only, up to fifteen
- * per thread, closed by a `... N more frames` line when the stack is deeper.
+ * minutes apart. The file is meant to reflect the current process only: a file left by an
+ * earlier run is deleted when the delete succeeds, a failure is reported on stderr. Each dump
+ * prints the top frames only, up to fifteen per thread, closed by a `... N more frames` line
+ * when the stack is deeper.
+ *
+ * The whole dump is also copied to stderr once per stall, and only while no dump of this stall
+ * is on disk; once a dump has reached the file, a failed append reports only a `cannot write`
+ * line. Stderr goes through a non-blocking sink on its own daemon thread, so a print blocked on
+ * a clogged pipe (CI with `2>&1`) can neither freeze the cycle nor keep the halt from running.
  *
  * The first dump does not fail the process: a single action can legitimately run past the stall
  * threshold - a cold LLM request, a long ObjectBox pass, a lone `build_site` with no neighbours
@@ -142,6 +148,8 @@ private suspend fun runBatch(controller: ActionController, batch: JsonArray): In
 private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
     val stallMs = 10 * 60 * 1000L
     val repeatMs = 5 * 60 * 1000L
+    // Nanos, because the dump interval is measured on the monotonic clock (see `now` below).
+    val repeatNanos = repeatMs * 1_000_000L
     val maxDumps = 3
     // Halt only after a stall longer than the longest expected single operation, so a healthy
     // long action is dumped but never killed, while a real stop still fails the job in time.
@@ -162,7 +170,31 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
         )
     }
     Thread({
-        var lastDump = 0L
+        // Non-blocking stderr sink for the whole watchdog. System.err is an autoflushing
+        // PrintStream behind a single lock: with CI's `2>&1` into a clogged pipe a plain
+        // println blocks forever, freezing the cycle and the halt that should follow. offer()
+        // never blocks - when the writer is stuck the queue fills and newer lines are dropped,
+        // while the cycle and the halt keep going.
+        val stderrQueue = ArrayBlockingQueue<String>(8)
+        Thread({
+            while (true) {
+                try {
+                    System.err.println(stderrQueue.take())
+                } catch (e: InterruptedException) {
+                    return@Thread
+                }
+            }
+        }, "watchdog-stderr").apply {
+            isDaemon = true
+            start()
+        }
+        fun report(msg: String) {
+            stderrQueue.offer(msg)
+        }
+
+        // A dump is due as soon as the stall is detected: subtracting `repeatNanos` keeps the
+        // first dump on the threshold tick instead of delaying it by the repeat interval.
+        var lastDump = System.nanoTime() - repeatNanos
         var dumpsMade = 0
         // True once a dump of this run is confirmed on disk; halt is gated on it so the job is
         // never failed onto a missing file or onto a stale dump left by an earlier run. A failed
@@ -188,23 +220,23 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                 // Each measure resets on the matching event, so the maximum is the continuous
                 // stretch without any progress - the run is stuck for that long.
                 val stalledFor = maxOf(noProgress, httpStall)
-                val now = System.currentTimeMillis()
+                val now = System.nanoTime()
                 if (stalledFor <= stallMs) {
                     // Progress resumed: a later stall is a new incident with its own dumps.
                     dumpsMade = 0
-                    lastDump = 0L
+                    lastDump = now - repeatNanos
                     dumpOnDisk = false
                     fallbackPrinted = false
                     continue
                 }
-                if (dumpsMade < maxDumps && now - lastDump > repeatMs) {
+                if (dumpsMade < maxDumps && now - lastDump > repeatNanos) {
                     lastDump = now
                     val number = dumpsMade + 1
                     val header =
-                        "WATCHDOG: dump #$number at ${LocalDateTime.now()} - no completed action " +
-                            "for ${stalledFor / 1000}s (log-silence=${logSilence / 1000}s, " +
-                            "actions-done=${controller.completedCount()}, " +
-                            "http-idle=${httpIdle / 1000}s, in-flight=$inFlight) - thread dump follows"
+                        "WATCHDOG: dump #$number at ${LocalDateTime.now()} - stalled ${stalledFor / 1000}s " +
+                            "(since-last-completion=${noProgress / 1000}s, http-idle=${httpIdle / 1000}s, " +
+                            "in-flight=$inFlight, log-silence=${logSilence / 1000}s, " +
+                            "actions-done=${controller.completedCount()}) - thread dump follows"
                     val threadDumps = Thread.getAllStackTraces().map { (thread, stack) ->
                         buildString {
                             append("WATCHDOG thread '${thread.name}' state=${thread.state}")
@@ -223,7 +255,7 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                     val written = runCatching {
                         if (number == 1) dumpFile.writeText(dump) else dumpFile.appendText("\n$dump")
                     }.onFailure {
-                        System.err.println("WATCHDOG: cannot write watchdog-dump.txt: $it")
+                        report("WATCHDOG: cannot write watchdog-dump.txt: $it")
                     }.isSuccess
                     if (written) {
                         dumpsMade++
@@ -231,31 +263,28 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                     } else if (!dumpOnDisk && !fallbackPrinted) {
                         // A dump written earlier in this stall stays a valid artifact, so a failed
                         // write does not clear `dumpOnDisk`. With nothing on disk the log is the
-                        // only remaining sink: the whole dump goes to stderr once per stall, since
-                        // repeating it on every failure would flood the log. It runs on its own
-                        // daemon thread so a print blocked on a clogged pipe cannot freeze this
-                        // loop. The write is retried after `repeatMs` (five minutes), not on the
-                        // next one-minute tick, because `lastDump` moves before the attempt.
+                        // only remaining sink: the whole dump goes to stderr through the
+                        // non-blocking sink once per stall, since repeating it on every failure
+                        // would flood the log. The write is retried after `repeatMs` (five
+                        // minutes), not on the next one-minute tick, because `lastDump` moves
+                        // before the attempt.
                         fallbackPrinted = true
-                        Thread({
-                            System.err.println(dump)
-                        }, "watchdog-fallback").apply {
-                            isDaemon = true
-                            start()
-                        }
+                        report(dump)
                     }
                 }
                 // Fail the job from here instead of being killed by the stuck-detector: a job
                 // killed that way uploads no artifacts, so the dump would never reach anyone.
                 if (stalledFor > haltMs) {
                     if (dumpOnDisk) {
-                        System.err.println(
-                            "WATCHDOG: no progress for ${stalledFor / 1000}s, halting to publish the dump"
-                        )
+                        // Best-effort only: it goes through the non-blocking sink, so nothing
+                        // stands between a confirmed dump on disk and the halt. The line may
+                        // not get printed before halt kills the JVM - the file and the code 42
+                        // carry the signal.
+                        report("WATCHDOG: stalled ${stalledFor / 1000}s, halting to publish the dump")
                         Runtime.getRuntime().halt(42)
                     } else {
-                        System.err.println(
-                            "WATCHDOG: no progress for ${stalledFor / 1000}s, " +
+                        report(
+                            "WATCHDOG: stalled ${stalledFor / 1000}s, " +
                                 "but no dump is on disk; not halting"
                         )
                     }
@@ -264,9 +293,9 @@ private fun startHangWatchdog(api: GitlabApi, controller: ActionController) {
                 return@Thread
             } catch (e: Throwable) {
                 // The watchdog must never take the run down, but silence here reads as
-                // "no hang happened" - the opposite of the tool's purpose. Report on the raw
-                // stderr instead of L: the log call may be the thing that just failed.
-                System.err.println("WATCHDOG: dump failed: $e")
+                // "no hang happened" - the opposite of the tool's purpose. Report to stderr
+                // instead of L: the log call may be the thing that just failed.
+                report("WATCHDOG: dump failed: $e")
             }
         }
     }, "hang-watchdog").apply {

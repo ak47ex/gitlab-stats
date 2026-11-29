@@ -46,7 +46,7 @@ class GitlabApi(
     // простой HTTP учитывается только пока есть обмены в полёте: без этого «запросов
     // нет вообще» выглядело бы зависанием. Слой, в котором залипло, значения не имеет.
     private val inFlight = java.util.concurrent.atomic.AtomicInteger()
-    private val lastActivityAt = AtomicLong(System.currentTimeMillis())
+    private val lastActivityAt = AtomicLong(System.nanoTime())
 
     fun inFlightCount(): Int = inFlight.get()
 
@@ -56,7 +56,7 @@ class GitlabApi(
      * клиента: запросы LLM (свой HttpClient) и локальные фазы (ObjectBox, генерация
      * отчётов) метку не сдвигают.
      */
-    fun sinceLastActivityMillis(): Long = System.currentTimeMillis() - lastActivityAt.get()
+    fun sinceLastActivityMillis(): Long = (System.nanoTime() - lastActivityAt.get()) / 1_000_000
 
     private val apiUrl = "https://${bareHost(gitlabUrl)}/api/v4"
 
@@ -182,13 +182,13 @@ class GitlabApi(
         }
         // Метка выставляется до инкремента, чтобы watchdog не увидел inFlight > 0
         // со старым штампом и не принял только что начатый обмен за зависание.
-        lastActivityAt.set(System.currentTimeMillis())
+        lastActivityAt.set(System.nanoTime())
         inFlight.incrementAndGet()
         return try {
             client.send(request, bodyHandler).let { ResponseImpl(it) }
         } finally {
             inFlight.decrementAndGet()
-            lastActivityAt.set(System.currentTimeMillis())
+            lastActivityAt.set(System.nanoTime())
         }
     }
 

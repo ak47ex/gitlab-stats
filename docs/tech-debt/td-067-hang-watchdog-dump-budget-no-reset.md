@@ -15,10 +15,10 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 `startHangWatchdog` в `Main.kt` пишет не больше `maxDumps = 3` снимков за одно непрерывное
 стойло, не чаще раза в `repeatMs` (5 минут). Бюджет `dumpsMade` **сбрасывается**, когда
 прогресс возобновляется: время с последнего завершённого действия снова опускается ниже порога
-стойла, и `dumpsMade`, `lastDump` и `dumpOnDisk` обнуляются (`Main.kt:188-193`). Поэтому
-раздельные стойла получают каждый свой набор снимков. Внутри одного стойла снимки идут около
+стойла, и `dumpsMade`, `lastDump`, `dumpOnDisk` и `fallbackPrinted` обнуляются (`Main.kt:226-229`).
+Поэтому раздельные стойла получают каждый свой набор снимков. Внутри одного стойла снимки идут около
 11, 16 и 21-й минуты (первый тик после порога, затем раз в `repeatMs`); после третьего условие
-`dumpsMade < maxDumps` (`Main.kt:195`) перестаёт выполняться, и новые снимки не пишутся -
+`dumpsMade < maxDumps` (`Main.kt:232`) перестаёт выполняться, и новые снимки не пишутся -
 молча, без сообщения в лог.
 
 Сигнал стойла - время с последнего *завершённого* действия (плюс простой HTTP, пока есть
@@ -34,11 +34,11 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:145` - `val maxDumps = 3`
-- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:195` - условие
-  `dumpsMade < maxDumps && now - lastDump > repeatMs`, решающее, будет ли снимок в этом тике
-- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:188-193` - сброс `dumpsMade`, `lastDump` и
-  `dumpOnDisk` при возобновлении прогресса
+- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:153` - `val maxDumps = 3`
+- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:232` - условие
+  `dumpsMade < maxDumps && now - lastDump > repeatNanos`, решающее, будет ли снимок в этом тике
+- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:226-229` - сброс `dumpsMade`, `lastDump`,
+  `dumpOnDisk` и `fallbackPrinted` при возобновлении прогресса
 
 ## Предлагаемое решение
 

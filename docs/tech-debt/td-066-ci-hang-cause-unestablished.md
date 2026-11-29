@@ -64,7 +64,7 @@ HTTP-путь, а чтение кэша.
   (`execute(HttpRequest)`, `withTimeout` + `runInterruptible` в `RequestImpl.execute`)
 - `src/main/kotlin/com/suenara/gitlabstats/network/RateLimiter.kt:43` - `semaphore.acquire()`
   без таймаута, а `withTimeout` стоит внутри пермита
-- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:142` - `startHangWatchdog`: снимает стеки
+- `src/main/kotlin/com/suenara/gitlabstats/Main.kt:148` - `startHangWatchdog`: снимает стеки
   всех потоков в `watchdog-dump.txt`, когда не завершилось ни одного действия 10 минут или
   когда обмен с GitLab в полёте и ни начался, ни завершился за 10 минут (KDoc функции выше).
   Диагностический сигнал - завершённые действия, а не строки лога: длинная легитимная операция

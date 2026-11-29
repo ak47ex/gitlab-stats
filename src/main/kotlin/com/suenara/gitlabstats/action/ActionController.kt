@@ -19,7 +19,7 @@ class ActionController(
     // hides a working run, and a quiet one hides a stuck run - only completions are
     // an honest progress signal. Read by the hang watchdog.
     private val completedActions = java.util.concurrent.atomic.AtomicLong()
-    private val lastCompletionAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+    private val lastCompletionAt = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
 
     /**
      * Число завершённых действий; упавшее действие тоже считается завершённым. Читает
@@ -32,7 +32,7 @@ class ActionController(
      * завершения отсчёт идёт от конструирования контроллера. Действия, отменённые при
      * остановке прогона, тоже сдвигают метку.
      */
-    fun sinceLastCompletionMillis(): Long = System.currentTimeMillis() - lastCompletionAt.get()
+    fun sinceLastCompletionMillis(): Long = (System.nanoTime() - lastCompletionAt.get()) / 1_000_000
     fun register(action: Action) {
         check(!actions.containsKey(action.name)) { "Action \"${action.name}\" already registered!" }
         actions[action.name] = action
@@ -83,7 +83,7 @@ class ActionController(
                     L.error("Action \"$label\" failed: ${e.message}", e)
                 } finally {
                     completedActions.incrementAndGet()
-                    lastCompletionAt.set(System.currentTimeMillis())
+                    lastCompletionAt.set(System.nanoTime())
                 }
             }
             .collect()
