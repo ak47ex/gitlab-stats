@@ -6,6 +6,8 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Shared avatar-fetching helper for report generators.
@@ -18,6 +20,10 @@ import java.util.Base64
  * runs actions via `concurrentMap`) - it has no mutable per-request state.
  */
 object AvatarHtml {
+
+    // Header-phase timeout on the request is 5s (below); this bounds the whole
+    // exchange including the body, so a stalled avatar costs at most this much.
+    private const val AVATAR_TIMEOUT_SEC = 10L
 
     private val httpClient = HttpClient.newBuilder()
         .followRedirects(HttpClient.Redirect.NORMAL)
@@ -40,7 +46,18 @@ object AvatarHtml {
                 .GET()
                 .build()
 
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            // The whole exchange - headers and body together - is bounded by get(): a CI
+            // run hung forever on an avatar whose headers arrived but whose body never
+            // did, because HttpRequest.timeout() only covers the header phase and the
+            // blocking send() waits for the body with no limit. On timeout the future is
+            // cancelled, which aborts the exchange, and the caller gets the initials.
+            val future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+            val response = try {
+                future.get(AVATAR_TIMEOUT_SEC, TimeUnit.SECONDS)
+            } catch (e: TimeoutException) {
+                future.cancel(true)
+                return safeInitials
+            }
 
             if (response.statusCode() == 200 && response.body().isNotEmpty()) {
                 val base64 = Base64.getEncoder().encodeToString(response.body())
