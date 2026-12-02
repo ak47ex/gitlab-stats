@@ -21,9 +21,13 @@ import java.util.concurrent.TimeoutException
  */
 object AvatarHtml {
 
-    // Header-phase timeout on the request is 5s (below); this bounds the whole
-    // exchange including the body, so a stalled avatar costs at most this much.
+    // Bound of one avatar's full exchange, including the body; the header phase
+    // alone is bounded by AVATAR_HEADER_TIMEOUT_SEC. Bounds one avatar - a report
+    // with N stalled avatars costs up to N times this.
     private const val AVATAR_TIMEOUT_SEC = 10L
+
+    // Bound of the avatar request's header phase.
+    private const val AVATAR_HEADER_TIMEOUT_SEC = 5L
 
     private val httpClient = HttpClient.newBuilder()
         .followRedirects(HttpClient.Redirect.NORMAL)
@@ -42,7 +46,7 @@ object AvatarHtml {
         return try {
             val request = HttpRequest.newBuilder()
                 .uri(URI.create(avatarUrl))
-                .timeout(Duration.ofSeconds(5))
+                .timeout(Duration.ofSeconds(AVATAR_HEADER_TIMEOUT_SEC))
                 .GET()
                 .build()
 
@@ -51,11 +55,23 @@ object AvatarHtml {
             // did, because HttpRequest.timeout() only covers the header phase and the
             // blocking send() waits for the body with no limit. On timeout the future is
             // cancelled, which aborts the exchange, and the caller gets the initials.
+            // GitlabApi solves the same problem with withTimeout + runInterruptible,
+            // which needs a suspend call chain; the HTML builders calling this are
+            // plain blocking code, so sendAsync + get() is the matching tool here.
             val future = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
             val response = try {
                 future.get(AVATAR_TIMEOUT_SEC, TimeUnit.SECONDS)
             } catch (e: TimeoutException) {
                 future.cancel(true)
+                return safeInitials
+            } catch (e: InterruptedException) {
+                // Interruption bounds the exchange too: without the cancel the body
+                // would keep streaming in the shared client's executor after the
+                // caller has already fallen back to the initials. The interrupt
+                // status is restored so the caller's cooperative cancellation
+                // survives this fallback.
+                future.cancel(true)
+                Thread.currentThread().interrupt()
                 return safeInitials
             }
 

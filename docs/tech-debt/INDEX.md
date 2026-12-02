@@ -31,6 +31,9 @@
 
 - [td-007](td-007-avatar-fetch-bypasses-repository.md) 🟡 `design` Скачивание аватарок идёт из usecase напрямую через HttpClient, минуя repository и GitlabApi
 - [td-008](td-008-tooltip-innerhtml-double-decode.md) 🟡 `security` Общий тултип-скрипт вставляет data-tooltip через innerHTML - escapeHtml там не защищает
+- [td-072](td-072-avatar-report-no-aggregate-budget.md) 🟡 `performance` Аватарки ограничены по одной (10 сек), суммарного бюджета на отчёт нет - N зависших аватаров стоят N x 10 сек
+- [td-073](td-073-two-full-exchange-timeout-mechanisms.md) 🟡 `duplication` Полный HTTP-обмен ограничен двумя механизмами: GitlabApi (withTimeout+runInterruptible) и AvatarHtml (sendAsync+future.get+cancel)
+- [td-074](td-074-avatar-body-size-unbounded.md) 🟡 `security` Тело аватара читается ofByteArray() без потолка размера - быстрый канал за 10 сек наберёт сотни МБ в память
 
 ## repository/
 
