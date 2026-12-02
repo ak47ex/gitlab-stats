@@ -13,7 +13,7 @@ import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.collect
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -115,149 +115,152 @@ class GetReviewLeaderboard(
         val authorIds = mergeRequests.map { it.author.id }.toSet()
         L.info("Found ${authorIds.size} unique authors")
 
-        // Process MRs in parallel
-        val results = mergeRequests.asFlow()
-            .concurrentMapWithProgress(concurrency = 4, total = mergeRequests.size, logInterval = 50) { mr ->
-                processMergeRequest(projectId, mr)
-            }
-            .toList()
-
-        L.info("Finished processing MRs, calculating reviewer stats...")
-
-        // Aggregate by reviewer with date tracking
+        // Aggregate by reviewer with date tracking. Declared before the collection so the
+        // collector mutates one map across all MRs; created inside the lambda it would be
+        // reset on every result and the leaderboard would come out empty.
         val reviewerStats = mutableMapOf<Long, ReviewerStatsBuilder>()
 
         // Results come from these very MRs, so the check is purely defensive - but it
         // must not be a find-per-result (O(n^2)); a set gives O(1) and no unused local.
         val mergeRequestIids = mergeRequests.mapTo(mutableSetOf()) { it.iid }
-        results.forEach { result ->
-            if (result.mrIid !in mergeRequestIids) return@forEach
 
-            // Process discussions (threads and comments)
-            result.discussions.forEach { discussion ->
-                if (discussion.individualNote) {
-                    // Single comment (not a thread)
-                    discussion.notes.forEach { note ->
-                        if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                            val builder = reviewerStats.getOrPut(note.author.id) {
-                                ReviewerStatsBuilder(note.author.id)
+        // Process MRs in parallel and aggregate each result on arrival instead of
+        // materialising the whole list first: only the in-flight MRs and a small channel
+        // buffer are retained, not every result of the period.
+        L.info("Processing MRs in parallel, calculating reviewer stats as results arrive...")
+
+        mergeRequests.asFlow()
+            .concurrentMapWithProgress(concurrency = 4, total = mergeRequests.size, logInterval = 50) { mr ->
+                processMergeRequest(projectId, mr)
+            }
+            .collect { result ->
+                if (result.mrIid !in mergeRequestIids) return@collect
+
+                // Process discussions (threads and comments)
+                result.discussions.forEach { discussion ->
+                    if (discussion.individualNote) {
+                        // Single comment (not a thread)
+                        discussion.notes.forEach { note ->
+                            if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
+                                val builder = reviewerStats.getOrPut(note.author.id) {
+                                    ReviewerStatsBuilder(note.author.id)
+                                }
+
+                                val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
+                                val noteDate = noteDateTime?.toLocalDate()
+                                if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                    builder.comments++
+                                    builder.datedComments.add(DatedActivity(noteDate))
+                                    builder.mrIdsWithActivity.add(result.mrIid)
+                                    builder.authorIdsReviewed.add(result.authorId)
+                                    builder.datedMrActivity.add(DatedMrActivity(result.mrIid, noteDate))
+                                    builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, noteDate))
+
+                                    if (note.body.length >= DETAILED_COMMENT_THRESHOLD) {
+                                        builder.detailedComments++
+                                        builder.datedDetailedComments.add(DatedActivity(noteDate))
+                                    }
+
+                                    builder.dailyActivity[noteDate] =
+                                        builder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                    builder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
+                                    ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
+                                }
+                            }
+                        }
+                    } else {
+                        // Thread (multiple notes)
+                        val firstNote = discussion.notes.firstOrNull() ?: return@forEach
+
+                        if (!firstNote.system && !effectiveFilter.shouldExclude(firstNote.author)) {
+                            val threadAuthorId = firstNote.author.id
+                            val builder = reviewerStats.getOrPut(threadAuthorId) {
+                                ReviewerStatsBuilder(threadAuthorId)
                             }
 
-                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
-                            val noteDate = noteDateTime?.toLocalDate()
-                            if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
-                                builder.comments++
-                                builder.datedComments.add(DatedActivity(noteDate))
+                            // Self-resolve delay is dated by the RESOLVE, not by the thread
+                            // creation - a resolve can land much later than the thread; the
+                            // master-window filter therefore applies to the resolve date.
+                            // Recorded before the thread-date check below on purpose.
+                            ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
+                                if (isInDateRange(fact.date, periodStart, periodEnd)) {
+                                    builder.datedSelfResolveDelays.add(fact)
+                                }
+                            }
+
+                            val threadDateTime = GitLabTime.parseDateTime(firstNote.createdAt)
+                            val threadDate = threadDateTime?.toLocalDate()
+                            if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
+                                builder.threads++
+                                builder.datedThreads.add(DatedActivity(threadDate))
                                 builder.mrIdsWithActivity.add(result.mrIid)
                                 builder.authorIdsReviewed.add(result.authorId)
-                                builder.datedMrActivity.add(DatedMrActivity(result.mrIid, noteDate))
-                                builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, noteDate))
+                                builder.datedMrActivity.add(DatedMrActivity(result.mrIid, threadDate))
+                                builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, threadDate))
+                                builder.recordNightOwlAndMarathonHit(threadDate, threadDateTime, result.mrIid)
 
-                                if (note.body.length >= DETAILED_COMMENT_THRESHOLD) {
-                                    builder.detailedComments++
-                                    builder.datedDetailedComments.add(DatedActivity(noteDate))
-                                }
-
-                                builder.dailyActivity[noteDate] =
-                                    builder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                builder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
-                                ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
-                            }
-                        }
-                    }
-                } else {
-                    // Thread (multiple notes)
-                    val firstNote = discussion.notes.firstOrNull() ?: return@forEach
-
-                    if (!firstNote.system && !effectiveFilter.shouldExclude(firstNote.author)) {
-                        val threadAuthorId = firstNote.author.id
-                        val builder = reviewerStats.getOrPut(threadAuthorId) {
-                            ReviewerStatsBuilder(threadAuthorId)
-                        }
-
-                        // Self-resolve delay is dated by the RESOLVE, not by the thread
-                        // creation - a resolve can land much later than the thread; the
-                        // master-window filter therefore applies to the resolve date.
-                        // Recorded before the thread-date check below on purpose.
-                        ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
-                            if (isInDateRange(fact.date, periodStart, periodEnd)) {
-                                builder.datedSelfResolveDelays.add(fact)
-                            }
-                        }
-
-                        val threadDateTime = GitLabTime.parseDateTime(firstNote.createdAt)
-                        val threadDate = threadDateTime?.toLocalDate()
-                        if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
-                            builder.threads++
-                            builder.datedThreads.add(DatedActivity(threadDate))
-                            builder.mrIdsWithActivity.add(result.mrIid)
-                            builder.authorIdsReviewed.add(result.authorId)
-                            builder.datedMrActivity.add(DatedMrActivity(result.mrIid, threadDate))
-                            builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, threadDate))
-                            builder.recordNightOwlAndMarathonHit(threadDate, threadDateTime, result.mrIid)
-
-                            // Count all notes in thread as comments
-                            discussion.notes.forEach { note ->
-                                if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                                    val noteBuilder = reviewerStats.getOrPut(note.author.id) {
-                                        ReviewerStatsBuilder(note.author.id)
-                                    }
-
-                                    val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
-                                    val noteDate = noteDateTime?.toLocalDate()
-                                    if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
-                                        noteBuilder.comments++
-                                        noteBuilder.datedComments.add(DatedActivity(noteDate))
-                                        noteBuilder.mrIdsWithActivity.add(result.mrIid)
-                                        noteBuilder.authorIdsReviewed.add(result.authorId)
-                                        noteBuilder.datedMrActivity.add(DatedMrActivity(result.mrIid, noteDate))
-                                        noteBuilder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, noteDate))
-
-                                        if (note.body.length >= DETAILED_COMMENT_THRESHOLD) {
-                                            noteBuilder.detailedComments++
-                                            noteBuilder.datedDetailedComments.add(DatedActivity(noteDate))
+                                // Count all notes in thread as comments
+                                discussion.notes.forEach { note ->
+                                    if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
+                                        val noteBuilder = reviewerStats.getOrPut(note.author.id) {
+                                            ReviewerStatsBuilder(note.author.id)
                                         }
 
-                                        noteBuilder.dailyActivity[noteDate] =
-                                            noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                        noteBuilder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
-                                        // Offered to EVERY note author (replies in someone else's
-                                        // thread included) - exactly the "any comment counts"
-                                        // semantics of the metric.
-                                        ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
+                                        val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
+                                        val noteDate = noteDateTime?.toLocalDate()
+                                        if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                            noteBuilder.comments++
+                                            noteBuilder.datedComments.add(DatedActivity(noteDate))
+                                            noteBuilder.mrIdsWithActivity.add(result.mrIid)
+                                            noteBuilder.authorIdsReviewed.add(result.authorId)
+                                            noteBuilder.datedMrActivity.add(DatedMrActivity(result.mrIid, noteDate))
+                                            noteBuilder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, noteDate))
+
+                                            if (note.body.length >= DETAILED_COMMENT_THRESHOLD) {
+                                                noteBuilder.detailedComments++
+                                                noteBuilder.datedDetailedComments.add(DatedActivity(noteDate))
+                                            }
+
+                                            noteBuilder.dailyActivity[noteDate] =
+                                                noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                            noteBuilder.recordNightOwlAndMarathonHit(noteDate, noteDateTime, result.mrIid)
+                                            // Offered to EVERY note author (replies in someone else's
+                                            // thread included) - exactly the "any comment counts"
+                                            // semantics of the metric.
+                                            ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Process approvals
-            result.approvalStatus?.approvedBy?.forEach { approver ->
-                if (!effectiveFilter.shouldExclude(approver)) {
-                    val builder = reviewerStats.getOrPut(approver.id) {
-                        ReviewerStatsBuilder(approver.id)
-                    }
+                // Process approvals
+                result.approvalStatus?.approvedBy?.forEach { approver ->
+                    if (!effectiveFilter.shouldExclude(approver)) {
+                        val builder = reviewerStats.getOrPut(approver.id) {
+                            ReviewerStatsBuilder(approver.id)
+                        }
 
-                    val approvedAt = result.approvalStatus.updatedAt
-                    val approveDateTime = GitLabTime.parseDateTime(approvedAt)
-                    val approveDate = approveDateTime?.toLocalDate()
+                        val approvedAt = result.approvalStatus.updatedAt
+                        val approveDateTime = GitLabTime.parseDateTime(approvedAt)
+                        val approveDate = approveDateTime?.toLocalDate()
 
-                    if (approveDate != null && isInDateRange(approveDate, periodStart, periodEnd)) {
-                        builder.approves++
-                        builder.datedApproves.add(DatedActivity(approveDate))
-                        builder.mrIdsWithActivity.add(result.mrIid)
-                        builder.authorIdsReviewed.add(result.authorId)
-                        builder.datedMrActivity.add(DatedMrActivity(result.mrIid, approveDate))
-                        builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, approveDate))
-                        builder.dailyActivity[approveDate] =
-                            builder.dailyActivity.getOrDefault(approveDate, 0) + 1
-                        builder.recordNightOwlAndMarathonHit(approveDate, approveDateTime, result.mrIid)
+                        if (approveDate != null && isInDateRange(approveDate, periodStart, periodEnd)) {
+                            builder.approves++
+                            builder.datedApproves.add(DatedActivity(approveDate))
+                            builder.mrIdsWithActivity.add(result.mrIid)
+                            builder.authorIdsReviewed.add(result.authorId)
+                            builder.datedMrActivity.add(DatedMrActivity(result.mrIid, approveDate))
+                            builder.datedAuthorActivity.add(DatedAuthorActivity(result.authorId, approveDate))
+                            builder.dailyActivity[approveDate] =
+                                builder.dailyActivity.getOrDefault(approveDate, 0) + 1
+                            builder.recordNightOwlAndMarathonHit(approveDate, approveDateTime, result.mrIid)
+                        }
                     }
                 }
             }
-        }
 
         // Build entries with calculated metrics
         val totalMrCount = mergeRequests.size
