@@ -13,7 +13,7 @@ import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.collect
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -75,9 +75,19 @@ class GetFullUserStats(
     private data class MrProcessingResult(
         val mrIid: Long,
         val authorId: Long,
-        val mrWithChanges: MergeRequest?,
         val discussions: List<com.suenara.gitlabstats.model.Discussion>,
-        val approvalStatus: com.suenara.gitlabstats.model.ApprovalStatus?
+        val approvalStatus: com.suenara.gitlabstats.model.ApprovalStatus?,
+        val changes: ChangesSummary?
+    )
+
+    // null - getWithChanges threw and runCatching().getOrNull() swallowed it, so null means
+    // "changes unavailable", not "no changes". That MR contributes nothing to files/LOC.
+    private data class ChangesSummary(
+        val changesCount: Long?,
+        val hasChangeEntries: Boolean,  // changes?.isNotEmpty() == true
+        val locAdded: Long,
+        val locDeleted: Long,
+        val mergedDate: LocalDate?
     )
 
     /**
@@ -99,13 +109,36 @@ class GetFullUserStats(
             runCatching { mergeRequestRepository.getApprovalStatus(projectId, mr.iid, mrState) }.getOrNull()
         }
 
-        // Wait for all requests to complete
+        // Wait for all requests to complete. The MR with its diff lines is reduced to a
+        // small scalar summary right here, so it dies with this call instead of being
+        // carried across every MR of the period.
+        val mrWithChanges = changesDeferred.await()
+        val changesSummary = mrWithChanges?.let { mrChanges ->
+            var locAdded = 0L
+            var locDeleted = 0L
+            mrChanges.changes?.forEach { change ->
+                val (additions, deletions) = change.countLines()
+                locAdded += additions
+                locDeleted += deletions
+            }
+            val mergedDate = mr.mergedAt?.let {
+                try { LocalDateTime.parse(it, isoFormatter).toLocalDate() } catch (e: Exception) { null }
+            }
+            ChangesSummary(
+                changesCount = mrChanges.changesCount,
+                hasChangeEntries = mrChanges.changes?.isNotEmpty() == true,
+                locAdded = locAdded,
+                locDeleted = locDeleted,
+                mergedDate = mergedDate
+            )
+        }
+
         MrProcessingResult(
             mrIid = mr.iid,
             authorId = mr.author.id,
-            mrWithChanges = changesDeferred.await(),
             discussions = discussionsDeferred.await(),
-            approvalStatus = approvalsDeferred.await()
+            approvalStatus = approvalsDeferred.await(),
+            changes = changesSummary
         )
     }
 
@@ -181,155 +214,151 @@ class GetFullUserStats(
         // 12 concurrent requests exceed the 10-permit cap, so the limiter binds at peak
         // (effective MR concurrency ~3.3, not 4); raising the per-MR concurrency above
         // this only fills the limiter's queue.
-        val results = mergedMRs.asFlow()
+        L.info("Finished parallel API calls, aggregating results as they arrive...")
+
+        // Aggregate each result on arrival instead of materialising the whole list first:
+        // only the in-flight MRs and a small channel buffer hold results at any moment.
+        mergedMRs.asFlow()
             .concurrentMapWithProgress(concurrency = 4, total = mergedMRs.size, logInterval = 50) { mr ->
                 processMergeRequest(projectId, mr)
             }
-            .toList()
+            .collect { result ->
+                // Process discussions
+                val threadAuthorsForMr = mutableSetOf<Long>()
+                val threadsReceivedCount = mutableMapOf<Long, Long>()
 
-        L.info("Finished parallel API calls, aggregating results...")
-
-        // Aggregate results
-        results.forEach { result ->
-            val mr = mergedMRs.find { it.iid == result.mrIid } ?: return@forEach
-
-            // Process discussions
-            val threadAuthorsForMr = mutableSetOf<Long>()
-            val threadsReceivedCount = mutableMapOf<Long, Long>()
-
-            result.discussions.forEach { discussion ->
-                // Skip individual notes (single comments, not threads)
-                if (discussion.individualNote) {
-                    return@forEach
-                }
-
-                // Get the first note (thread starter)
-                val firstNote = discussion.notes.firstOrNull() ?: return@forEach
-
-                // Skip system notes and filtered users (bots)
-                if (firstNote.system || userFilter.shouldExclude(firstNote.author)) {
-                    return@forEach
-                }
-
-                val threadAuthorId = firstNote.author.id
-                val threadDate = try {
-                    LocalDateTime.parse(firstNote.createdAt, isoFormatter)
-                } catch (e: Exception) {
-                    null
-                }
-
-                // Filter by date if specified
-                val inDateRange = when {
-                    fromDate != null && toDate != null && threadDate != null -> {
-                        val from = LocalDate.parse(fromDate)
-                        val to = LocalDate.parse(toDate)
-                        val threadLocalDate = threadDate.toLocalDate()
-                        !threadLocalDate.isBefore(from) && !threadLocalDate.isAfter(to)
-                    }
-                    fromDate != null && threadDate != null -> {
-                        val from = LocalDate.parse(fromDate)
-                        !threadDate.toLocalDate().isBefore(from)
-                    }
-                    toDate != null && threadDate != null -> {
-                        val to = LocalDate.parse(toDate)
-                        !threadDate.toLocalDate().isAfter(to)
-                    }
-                    else -> true
-                }
-
-                if (inDateRange) {
-                    threadAuthorsForMr.add(threadAuthorId)
-
-                    // Track thread activity for the thread author
-                    val threadAuthorBuilder = statsByUser.getOrPut(threadAuthorId) { UserStatsBuilder(threadAuthorId) }
-                    synchronized(threadAuthorBuilder) {
-                        threadAuthorBuilder.threads++
+                result.discussions.forEach { discussion ->
+                    // Skip individual notes (single comments, not threads)
+                    if (discussion.individualNote) {
+                        return@forEach
                     }
 
-                    // Count all notes in this discussion as comments
-                    discussion.notes.forEach { note ->
-                        if (!note.system && !userFilter.shouldExclude(note.author)) {
-                            val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
-                            synchronized(commenterBuilder) {
-                                commenterBuilder.comments++
-                                // Approximated with the thread's own date, not each note's own
-                                // createdAt: replies in a discussion usually land the same day,
-                                // and this keeps the per-day breakdown consistent with how
-                                // threads/threadsOnOthersMr are already attributed below.
+                    // Get the first note (thread starter)
+                    val firstNote = discussion.notes.firstOrNull() ?: return@forEach
+
+                    // Skip system notes and filtered users (bots)
+                    if (firstNote.system || userFilter.shouldExclude(firstNote.author)) {
+                        return@forEach
+                    }
+
+                    val threadAuthorId = firstNote.author.id
+                    val threadDate = try {
+                        LocalDateTime.parse(firstNote.createdAt, isoFormatter)
+                    } catch (e: Exception) {
+                        null
+                    }
+
+                    // Filter by date if specified
+                    val inDateRange = when {
+                        fromDate != null && toDate != null && threadDate != null -> {
+                            val from = LocalDate.parse(fromDate)
+                            val to = LocalDate.parse(toDate)
+                            val threadLocalDate = threadDate.toLocalDate()
+                            !threadLocalDate.isBefore(from) && !threadLocalDate.isAfter(to)
+                        }
+                        fromDate != null && threadDate != null -> {
+                            val from = LocalDate.parse(fromDate)
+                            !threadDate.toLocalDate().isBefore(from)
+                        }
+                        toDate != null && threadDate != null -> {
+                            val to = LocalDate.parse(toDate)
+                            !threadDate.toLocalDate().isAfter(to)
+                        }
+                        else -> true
+                    }
+
+                    if (inDateRange) {
+                        threadAuthorsForMr.add(threadAuthorId)
+
+                        // Track thread activity for the thread author
+                        val threadAuthorBuilder = statsByUser.getOrPut(threadAuthorId) { UserStatsBuilder(threadAuthorId) }
+                        synchronized(threadAuthorBuilder) {
+                            threadAuthorBuilder.threads++
+                        }
+
+                        // Count all notes in this discussion as comments
+                        discussion.notes.forEach { note ->
+                            if (!note.system && !userFilter.shouldExclude(note.author)) {
+                                val commenterBuilder = statsByUser.getOrPut(note.author.id) { UserStatsBuilder(note.author.id) }
+                                synchronized(commenterBuilder) {
+                                    commenterBuilder.comments++
+                                    // Approximated with the thread's own date, not each note's own
+                                    // createdAt: replies in a discussion usually land the same day,
+                                    // and this keeps the per-day breakdown consistent with how
+                                    // threads/threadsOnOthersMr are already attributed below.
+                                    threadDate?.toLocalDate()?.let { date ->
+                                        commenterBuilder.addActivityByType(date, ActivityType.COMMENT)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Track threads on others' MRs (for the thread author)
+                        if (threadAuthorId != result.authorId) {
+                            synchronized(threadAuthorBuilder) {
+                                threadAuthorBuilder.threadsOnOthersMr++
                                 threadDate?.toLocalDate()?.let { date ->
-                                    commenterBuilder.addActivityByType(date, ActivityType.COMMENT)
+                                    threadAuthorBuilder.addActivityByType(date, ActivityType.THREADS_ON_OTHERS_MR)
+                                }
+                            }
+                            threadsReceivedCount[threadAuthorId] = threadsReceivedCount.getOrDefault(threadAuthorId, 0L) + 1
+                            threadDate?.toLocalDate()?.let { date ->
+                                mrThreadDates.getOrPut(result.mrIid) { mutableListOf() }.let { dates ->
+                                    synchronized(dates) { dates.add(date) }
+                                }
+                            }
+                        }
+
+                        // Track daily activity
+                        threadDate?.toLocalDate()?.let { date ->
+                            synchronized(threadAuthorBuilder) {
+                                threadAuthorBuilder.dailyActivity[date] = threadAuthorBuilder.dailyActivity.getOrDefault(date, 0) + 1
+                                threadAuthorBuilder.addActivityByType(date, ActivityType.THREAD_CREATED)
+                                if (threadDate.hour >= LATE_NIGHT_HOUR_START || threadDate.hour < LATE_NIGHT_HOUR_END) {
+                                    threadAuthorBuilder.lateNightActivityCount++
                                 }
                             }
                         }
                     }
+                }
 
-                    // Track threads on others' MRs (for the thread author)
-                    if (threadAuthorId != mr.author.id) {
-                        synchronized(threadAuthorBuilder) {
-                            threadAuthorBuilder.threadsOnOthersMr++
-                            threadDate?.toLocalDate()?.let { date ->
-                                threadAuthorBuilder.addActivityByType(date, ActivityType.THREADS_ON_OTHERS_MR)
-                            }
-                        }
-                        threadsReceivedCount[threadAuthorId] = threadsReceivedCount.getOrDefault(threadAuthorId, 0L) + 1
-                        threadDate?.toLocalDate()?.let { date ->
-                            mrThreadDates.getOrPut(result.mrIid) { mutableListOf() }.let { dates ->
-                                synchronized(dates) { dates.add(date) }
-                            }
+                mrThreadAuthors[result.mrIid] = threadAuthorsForMr
+                mrThreadsReceived[result.mrIid] = threadsReceivedCount
+
+                // Process approvals
+                result.approvalStatus?.approvedBy?.forEach { approver ->
+                    mrApprovals[result.mrIid]?.add(approver.id)
+                }
+
+                // Track files changed and LOC for MR author (parsed from the diff summary)
+                result.changes?.let { changes ->
+                    val authorBuilder = statsByUser.getOrPut(result.authorId) { UserStatsBuilder(result.authorId) }
+
+                    // Cache changes count for later use
+                    changes.changesCount?.let { count ->
+                        mrChangesCache[result.mrIid] = count
+                        synchronized(authorBuilder) {
+                            authorBuilder.filesChanged += count
                         }
                     }
 
-                    // Track daily activity
-                    threadDate?.toLocalDate()?.let { date ->
-                        synchronized(threadAuthorBuilder) {
-                            threadAuthorBuilder.dailyActivity[date] = threadAuthorBuilder.dailyActivity.getOrDefault(date, 0) + 1
-                            threadAuthorBuilder.addActivityByType(date, ActivityType.THREAD_CREATED)
-                            if (threadDate.hour >= LATE_NIGHT_HOUR_START || threadDate.hour < LATE_NIGHT_HOUR_END) {
-                                threadAuthorBuilder.lateNightActivityCount++
+                    // hasChangeEntries, not locAdded/locDeleted != 0: a non-empty changes list
+                    // must still create the dailyLoc key when additions and deletions are both
+                    // zero, and checking the sums would lose that case.
+                    if (changes.hasChangeEntries) {
+                        synchronized(authorBuilder) {
+                            authorBuilder.locAdded += changes.locAdded
+                            authorBuilder.locDeleted += changes.locDeleted
+                            // Sampled by merge date so loc_champion (CalculateQuests.kt) can sum only the
+                            // LOC merged inside its monthly window, instead of the whole-period total.
+                            changes.mergedDate?.let { date ->
+                                authorBuilder.dailyLoc[date] =
+                                    authorBuilder.dailyLoc.getOrDefault(date, 0L) + changes.locAdded + changes.locDeleted
                             }
                         }
                     }
                 }
             }
-
-            mrThreadAuthors[result.mrIid] = threadAuthorsForMr
-            mrThreadsReceived[result.mrIid] = threadsReceivedCount
-
-            // Process approvals
-            result.approvalStatus?.approvedBy?.forEach { approver ->
-                mrApprovals[result.mrIid]?.add(approver.id)
-            }
-
-            // Track files changed and LOC for MR author (parse from diff)
-            result.mrWithChanges?.let { mrChanges ->
-                val authorBuilder = statsByUser.getOrPut(result.authorId) { UserStatsBuilder(result.authorId) }
-                // Sampled by merge date so loc_champion (CalculateQuests.kt) can sum only the
-                // LOC merged inside its monthly window, instead of the whole-period total.
-                val mergedDate = mr.mergedAt?.let {
-                    try { LocalDateTime.parse(it, isoFormatter).toLocalDate() } catch (e: Exception) { null }
-                }
-
-                // Cache changes count for later use
-                mrChanges.changesCount?.let { changes ->
-                    mrChangesCache[result.mrIid] = changes
-                    synchronized(authorBuilder) {
-                        authorBuilder.filesChanged += changes
-                    }
-                }
-
-                // Parse LOC from diff
-                mrChanges.changes?.forEach { change ->
-                    val (additions, deletions) = change.countLines()
-                    synchronized(authorBuilder) {
-                        authorBuilder.locAdded += additions
-                        authorBuilder.locDeleted += deletions
-                        mergedDate?.let { date ->
-                            authorBuilder.dailyLoc[date] = authorBuilder.dailyLoc.getOrDefault(date, 0L) + additions + deletions
-                        }
-                    }
-                }
-            }
-        }
 
         L.info("Finished processing merged MRs")
 
