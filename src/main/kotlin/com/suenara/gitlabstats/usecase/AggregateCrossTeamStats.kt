@@ -13,7 +13,7 @@ import com.suenara.gitlabstats.util.concurrentMapWithProgress
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.asFlow
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.collect
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -119,115 +119,118 @@ class AggregateCrossTeamStats(
 
         val authorIds = mergeRequests.map { it.author.id }.toSet()
 
-        // Process MRs
-        val results = mergeRequests.asFlow()
-            .concurrentMapWithProgress(concurrency = 4, total = mergeRequests.size, logInterval = 50) { mr ->
-                processMergeRequest(projectId, mr)
-            }
-            .toList()
-
-        // Aggregate by reviewer
+        // Aggregate by reviewer. Declared before the collection so the collector mutates
+        // one map across all MRs; created inside the lambda it would be reset on every
+        // result and the cross-team stats would come out empty.
         val reviewerStats = mutableMapOf<Long, ReviewerStatsBuilder>()
 
         // Results come from these very MRs, so the check is purely defensive - but it
         // must not be a find-per-result (O(n^2)); a set gives O(1) and no unused local
         // (same shape as GetReviewLeaderboard).
         val mergeRequestIids = mergeRequests.mapTo(mutableSetOf()) { it.iid }
-        results.forEach { result ->
-            if (result.mrIid !in mergeRequestIids) return@forEach
 
-            // Process discussions
-            result.discussions.forEach { discussion ->
-                if (discussion.individualNote) {
-                    discussion.notes.forEach { note ->
-                        if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
-                            val noteDate = noteDateTime?.toLocalDate()
-                            // The whole note-processing block is gated by the note date,
-                            // symmetrically to GetReviewLeaderboard: a retro report
-                            // (to_date in the past) must not pick up notes written after
-                            // to_date on MRs of the period, neither into the activity
-                            // counters nor into the timing metric. The builder is created
-                            // only after the gate passes - an author whose every note is
-                            // out of the window must not get a zero-score entry.
-                            if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
-                                val builder = reviewerStats.getOrPut(note.author.id) {
-                                    ReviewerStatsBuilder(note.author.id)
+        // Process MRs and aggregate each result on arrival instead of materialising the
+        // whole list first: only the in-flight MRs and a small channel buffer are
+        // retained, not every result of the period.
+        mergeRequests.asFlow()
+            .concurrentMapWithProgress(concurrency = 4, total = mergeRequests.size, logInterval = 50) { mr ->
+                processMergeRequest(projectId, mr)
+            }
+            .collect { result ->
+                if (result.mrIid !in mergeRequestIids) return@collect
+
+                // Process discussions
+                result.discussions.forEach { discussion ->
+                    if (discussion.individualNote) {
+                        discussion.notes.forEach { note ->
+                            if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
+                                val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
+                                val noteDate = noteDateTime?.toLocalDate()
+                                // The whole note-processing block is gated by the note date,
+                                // symmetrically to GetReviewLeaderboard: a retro report
+                                // (to_date in the past) must not pick up notes written after
+                                // to_date on MRs of the period, neither into the activity
+                                // counters nor into the timing metric. The builder is created
+                                // only after the gate passes - an author whose every note is
+                                // out of the window must not get a zero-score entry.
+                                if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                    val builder = reviewerStats.getOrPut(note.author.id) {
+                                        ReviewerStatsBuilder(note.author.id)
+                                    }
+                                    builder.comments++
+                                    builder.mrIdsWithActivity.add(result.mrIid)
+                                    builder.authorIdsReviewed.add(result.authorId)
+                                    if (note.body.length >= 150) builder.detailedComments++
+                                    builder.dailyActivity[noteDate] =
+                                        builder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                    ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                                 }
-                                builder.comments++
+                            }
+                        }
+                    } else {
+                        val firstNote = discussion.notes.firstOrNull() ?: return@forEach
+                        if (!firstNote.system && !effectiveFilter.shouldExclude(firstNote.author)) {
+                            val threadAuthorId = firstNote.author.id
+                            val builder = reviewerStats.getOrPut(threadAuthorId) {
+                                ReviewerStatsBuilder(threadAuthorId)
+                            }
+
+                            // Dated by the resolve (not the thread creation), filtered to the
+                            // reporting period; see ReviewerMetrics.selfResolveDelay.
+                            ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
+                                if (isInDateRange(fact.date, periodStart, periodEnd)) {
+                                    builder.datedSelfResolveDelays.add(fact)
+                                }
+                            }
+
+                            val threadDate = GitLabTime.parseDate(firstNote.createdAt)
+                            if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
+                                builder.threads++
                                 builder.mrIdsWithActivity.add(result.mrIid)
                                 builder.authorIdsReviewed.add(result.authorId)
-                                if (note.body.length >= 150) builder.detailedComments++
-                                builder.dailyActivity[noteDate] =
-                                    builder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                ReviewerMetrics.offerFirstComment(builder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
-                            }
-                        }
-                    }
-                } else {
-                    val firstNote = discussion.notes.firstOrNull() ?: return@forEach
-                    if (!firstNote.system && !effectiveFilter.shouldExclude(firstNote.author)) {
-                        val threadAuthorId = firstNote.author.id
-                        val builder = reviewerStats.getOrPut(threadAuthorId) {
-                            ReviewerStatsBuilder(threadAuthorId)
-                        }
-
-                        // Dated by the resolve (not the thread creation), filtered to the
-                        // reporting period; see ReviewerMetrics.selfResolveDelay.
-                        ReviewerMetrics.selfResolveDelay(discussion)?.let { fact ->
-                            if (isInDateRange(fact.date, periodStart, periodEnd)) {
-                                builder.datedSelfResolveDelays.add(fact)
                             }
                         }
 
-                        val threadDate = GitLabTime.parseDate(firstNote.createdAt)
-                        if (threadDate != null && isInDateRange(threadDate, periodStart, periodEnd)) {
-                            builder.threads++
-                            builder.mrIdsWithActivity.add(result.mrIid)
-                            builder.authorIdsReviewed.add(result.authorId)
-                        }
-                    }
-
-                    // Count all notes as comments
-                    discussion.notes.forEach { note ->
-                        if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
-                            val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
-                            val noteDate = noteDateTime?.toLocalDate()
-                            // Offered to EVERY note author (replies in foreign threads
-                            // included), each note gated by ITS OWN date. Unlike
-                            // GetReviewLeaderboard, this loop sits OUTSIDE the
-                            // threadDate gate above (pre-existing arrangement, see
-                            // td-029): a reply in a thread created outside the window
-                            // still counts when the reply's own date is inside it.
-                            // The builder is created only after the gate passes.
-                            if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
-                                val noteBuilder = reviewerStats.getOrPut(note.author.id) {
-                                    ReviewerStatsBuilder(note.author.id)
+                        // Count all notes as comments
+                        discussion.notes.forEach { note ->
+                            if (!note.system && !effectiveFilter.shouldExclude(note.author)) {
+                                val noteDateTime = GitLabTime.parseDateTime(note.createdAt)
+                                val noteDate = noteDateTime?.toLocalDate()
+                                // Offered to EVERY note author (replies in foreign threads
+                                // included), each note gated by ITS OWN date. Unlike
+                                // GetReviewLeaderboard, this loop sits OUTSIDE the
+                                // threadDate gate above (pre-existing arrangement, see
+                                // td-029): a reply in a thread created outside the window
+                                // still counts when the reply's own date is inside it.
+                                // The builder is created only after the gate passes.
+                                if (noteDate != null && isInDateRange(noteDate, periodStart, periodEnd)) {
+                                    val noteBuilder = reviewerStats.getOrPut(note.author.id) {
+                                        ReviewerStatsBuilder(note.author.id)
+                                    }
+                                    noteBuilder.comments++
+                                    noteBuilder.mrIdsWithActivity.add(result.mrIid)
+                                    noteBuilder.authorIdsReviewed.add(result.authorId)
+                                    noteBuilder.dailyActivity[noteDate] =
+                                        noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
+                                    ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                                 }
-                                noteBuilder.comments++
-                                noteBuilder.mrIdsWithActivity.add(result.mrIid)
-                                noteBuilder.authorIdsReviewed.add(result.authorId)
-                                noteBuilder.dailyActivity[noteDate] =
-                                    noteBuilder.dailyActivity.getOrDefault(noteDate, 0) + 1
-                                ReviewerMetrics.offerFirstComment(noteBuilder.firstComments, result.mrIid, result.mrCreatedAt, noteDateTime)
                             }
                         }
                     }
                 }
-            }
 
-            // Process approvals
-            result.approvalStatus?.approvedBy?.forEach { approver ->
-                if (!effectiveFilter.shouldExclude(approver)) {
-                    val builder = reviewerStats.getOrPut(approver.id) {
-                        ReviewerStatsBuilder(approver.id)
+                // Process approvals
+                result.approvalStatus?.approvedBy?.forEach { approver ->
+                    if (!effectiveFilter.shouldExclude(approver)) {
+                        val builder = reviewerStats.getOrPut(approver.id) {
+                            ReviewerStatsBuilder(approver.id)
+                        }
+                        builder.approves++
+                        builder.mrIdsWithActivity.add(result.mrIid)
+                        builder.authorIdsReviewed.add(result.authorId)
                     }
-                    builder.approves++
-                    builder.mrIdsWithActivity.add(result.mrIid)
-                    builder.authorIdsReviewed.add(result.authorId)
                 }
             }
-        }
 
         // Build leaderboard entries
         val totalMrCount = mergeRequests.size
