@@ -77,11 +77,11 @@ class GetFullUserStats(
         val authorId: Long,
         val discussions: List<com.suenara.gitlabstats.model.Discussion>,
         val approvalStatus: com.suenara.gitlabstats.model.ApprovalStatus?,
+        // null - getWithChanges threw and runCatching().getOrNull() swallowed it, so null means
+        // "changes unavailable", not "no changes". That MR contributes nothing to files/LOC.
         val changes: ChangesSummary?
     )
 
-    // null - getWithChanges threw and runCatching().getOrNull() swallowed it, so null means
-    // "changes unavailable", not "no changes". That MR contributes nothing to files/LOC.
     private data class ChangesSummary(
         val changesCount: Long?,
         val hasChangeEntries: Boolean,  // changes?.isNotEmpty() == true
@@ -209,12 +209,13 @@ class GetFullUserStats(
         val mrChangesCache = ConcurrentHashMap<Long, Long>()
         val smallMrThreshold = 50L
 
+        L.info("Starting parallel API calls; aggregating results as they arrive...")
+
         // Process MRs in parallel with concurrency=4
         // Each MR makes 3 parallel API calls (changes, discussions, approvals)
         // 12 concurrent requests exceed the 10-permit cap, so the limiter binds at peak
         // (effective MR concurrency ~3.3, not 4); raising the per-MR concurrency above
         // this only fills the limiter's queue.
-        L.info("Finished parallel API calls, aggregating results as they arrive...")
 
         // Aggregate each result on arrival instead of materialising the whole list first:
         // only the in-flight MRs and a small channel buffer hold results at any moment.
