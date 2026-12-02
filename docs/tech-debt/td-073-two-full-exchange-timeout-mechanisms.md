@@ -31,7 +31,7 @@ java.util.concurrent-стилю.
 ## Где
 
 - `src/main/kotlin/com/suenara/gitlabstats/network/GitlabApi.kt:218-227` - механизм withTimeout + runInterruptible
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:49-59` - механизм sendAsync + future.get + cancel
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:53-75` - механизм sendAsync + future.get + cancel
 
 ## Предлагаемое решение
 

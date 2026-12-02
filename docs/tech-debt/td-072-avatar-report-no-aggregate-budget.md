@@ -24,7 +24,7 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:26` - константа AVATAR_TIMEOUT_SEC
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:27` - константа AVATAR_TIMEOUT_SEC
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GenerateGamificationReport.kt:517,790` - вызовы в цикле по пользователям
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GenerateReviewLeaderboardHtml.kt:521` - вызов на каждую запись
 - `src/main/kotlin/com/suenara/gitlabstats/usecase/GenerateUserStatsHtml.kt:739` - вызов на каждую карточку

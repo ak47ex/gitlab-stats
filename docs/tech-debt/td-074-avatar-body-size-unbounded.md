@@ -25,7 +25,7 @@ BodyHandlers.ofByteArray() в AvatarHtml не ограничивает разм�
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:54` - BodyHandlers.ofByteArray()
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:61` - BodyHandlers.ofByteArray()
 
 ## Предлагаемое решение
 
