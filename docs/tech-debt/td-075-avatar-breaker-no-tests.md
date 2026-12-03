@@ -20,8 +20,8 @@ originSessionId: "1a34803f-c99b-4414-9774-348aded55b98"
 
 ## Где
 
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:35-46` — `AVATAR_FAILURE_THRESHOLD`, `consecutiveFailures`, `circuitOpen`
-- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:120-132` — `recordSuccess` / `recordFailure`
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:44-53` — `AVATAR_FAILURE_THRESHOLD`, `consecutiveFailures`, `circuitOpen`
+- `src/main/kotlin/com/suenara/gitlabstats/usecase/html/AvatarHtml.kt:127-142` — `recordSuccess` / `recordFailure`
 
 ## Предлагаемое решение
 
