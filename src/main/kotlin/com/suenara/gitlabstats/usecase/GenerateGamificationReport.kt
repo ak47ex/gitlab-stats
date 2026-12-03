@@ -1,5 +1,6 @@
 package com.suenara.gitlabstats.usecase
 
+import com.suenara.gitlabstats.L
 import com.suenara.gitlabstats.model.DeveloperXP
 import com.suenara.gitlabstats.model.IntervalWindow
 import com.suenara.gitlabstats.model.QuestPeriod
@@ -135,6 +136,12 @@ class GenerateGamificationReport {
                     <div class="section-title">🏆 Лидерборд</div>
                     <div class="leaderboard-grid">
                         ${sortedStats.mapIndexed { index, userStats ->
+                            // Progress for the CI log: card generation fetches an avatar per
+                            // player, so a stalled run and a slow run look identical without
+                            // a counter. Every tenth card prints how far the leaderboard got.
+                            if ((index + 1) % 10 == 0) {
+                                L.info("Gamification: player cards ${index + 1}/${sortedStats.size}")
+                            }
                             // Profile pages exist only for the default interval; a link
                             // from another tab would point to a file that is never written.
                             val profileHref = if (generateProfiles && slice === defaultSlice) {
