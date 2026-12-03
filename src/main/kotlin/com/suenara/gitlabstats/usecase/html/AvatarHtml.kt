@@ -19,8 +19,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * has no external dependencies (see CLAUDE.md: no CDN, everything must be self-contained).
  * Falls back to initials on any failure (missing URL, network error, non-200 response).
  *
- * `HttpClient` is safe to share across concurrently running actions (`ActionController`
- * runs actions via `concurrentMap`) - it has no mutable per-request state.
+ * Besides the shared `HttpClient`, the object holds process-lifetime state: a consecutive
+ * failure counter and the circuit flag. After `AVATAR_FAILURE_THRESHOLD` failed loads in a
+ * row it stops calling the network altogether and returns initials for every avatar until
+ * the process restarts - there is no timer and no half-open state. This state is shared by
+ * all concurrently running actions (`ActionController` runs them via `concurrentMap`), so a
+ * call with a valid URL can still get initials because of failures in another action or
+ * report of the same process.
+ *
+ * The `HttpClient` itself carries no mutable per-request state and is safe to share.
  */
 object AvatarHtml {
 
@@ -121,8 +128,11 @@ object AvatarHtml {
         consecutiveFailures.set(0)
     }
 
-    // Any path that ends in initials counts as a failure. The open-circuit log is emitted
-    // once: compareAndSet makes a single racing thread win when several hit the threshold
+    // Counts a failed load attempt: a timeout, an interruption, any exception (including a
+    // request that cannot be built), a non-200 response or an empty body. Paths that skip
+    // the network - an empty, blank or "null" URL, or an already open circuit - return
+    // initials without touching the counter. The open-circuit log is emitted once:
+    // compareAndSet makes a single racing thread win when several hit the threshold
     // together, so the CI log gets one line instead of one per stalled avatar.
     private fun recordFailure() {
         val failures = consecutiveFailures.incrementAndGet()
